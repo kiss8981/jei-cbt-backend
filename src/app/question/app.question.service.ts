@@ -15,6 +15,8 @@ import {
 } from 'src/dtos/app/question/get-question.app.dto';
 import { AnswerRepository } from 'src/repositories/answer.repository';
 import { PhotoMapRepository } from 'src/repositories/photo-map-repository';
+import { Question } from 'src/entities/question.entity';
+import { PhotoMap } from 'src/entities/photo-map.entity';
 import { QuestionRepository } from 'src/repositories/question.repository';
 
 @Injectable()
@@ -29,12 +31,51 @@ export class AppQuestionService {
     return this.questionResponseMapper(questionId);
   }
 
+  async resultMedia(question: Question) {
+    const group = this.mapGroup(question.group);
+    if (
+      ![
+        QuestionType.MULTIPLE_CHOICE,
+        QuestionType.MULTIPLE_CHOICE_INPUT,
+      ].includes(question.type)
+    )
+      return { group };
+    const answers = await this.answerRepository.findByQuestionId(question.id);
+    const media = await this.choicePhotos(answers.map((answer) => answer.id));
+    const choices = answers.flatMap((answer) => {
+      const image = media.get(String(answer.id));
+      return image ? [{ id: answer.id, option: answer.content, image }] : [];
+    });
+    return { group, choices };
+  }
+
+  private async choicePhotos(answerIds: number[]) {
+    const photos = await this.photoMapRepository.findByAnswerIds(answerIds);
+    return new Map(
+      photos.map((photo) => [
+        String(photo.answerId),
+        this.mapPhotos([photo])[0],
+      ]),
+    );
+  }
+
+  private mapGroup(group: Question['group']) {
+    if (!group) return null;
+    return {
+      id: group.id,
+      title: group.title,
+      passage: group.passage,
+      photos: this.mapPhotos(group.photoMaps ?? []),
+    };
+  }
+
   private async questionResponseMapper(questionId: number) {
     const question = await this.questionRepository.findById(questionId);
     if (!question) throw new CustomHttpException(ErrorCodes.QUESTION_NOT_FOUND);
     const answers = await this.answerRepository.findByQuestionId(question.id);
     const photos = await this.getQuestionPhotos(question.id);
     const baseQuestion = {
+      group: this.mapGroup(question.group),
       id: question.id,
       title: question.title,
       additionalText: question.additionalText,
@@ -56,7 +97,10 @@ export class AppQuestionService {
           { excludeExtraneousValues: true },
         );
       case QuestionType.MULTIPLE_CHOICE:
-      case QuestionType.MULTIPLE_CHOICE_INPUT:
+      case QuestionType.MULTIPLE_CHOICE_INPUT: {
+        const byAnswer = await this.choicePhotos(
+          answers.map((answer) => answer.id),
+        );
         return plainToInstance(
           GetMultipleChoiceQuestionAppDto,
           {
@@ -67,19 +111,22 @@ export class AppQuestionService {
             choices: answers.map((answer) => ({
               id: answer.id,
               option: answer.content,
+              image: byAnswer.get(String(answer.id)) ?? null,
             })),
           },
           { excludeExtraneousValues: true },
         );
+      }
       case QuestionType.MATCHING:
         return plainToInstance(
           GetMatchingQuestionAppDto,
           {
             ...baseQuestion,
             type: question.type,
+            // 왼쪽(㉠㉡㉢…)은 저장된 순서 그대로 두고 오른쪽만 섞는다.
             leftItems: answers
               .filter((answer) => !answer.pairingAnswerId)
-              .sort(() => Math.random() - 0.5)
+              .sort((a, b) => Number(a.id) - Number(b.id))
               .map((answer) => ({
                 id: answer.id,
                 option: answer.content,
@@ -143,6 +190,10 @@ export class AppQuestionService {
   private async getQuestionPhotos(questionId: number) {
     const photos = await this.photoMapRepository.findByQuestionId(questionId);
 
+    return this.mapPhotos(photos);
+  }
+
+  private mapPhotos(photos: PhotoMap[]) {
     return photos.map((photo) =>
       plainToInstance(
         GetQuestionPhotoAppDto,

@@ -28,6 +28,10 @@ import { QuestionSessionRepository } from 'src/repositories/question-session.rep
 import { QuestionSessionMapRepository } from 'src/repositories/question-session-map.repository';
 import { QuestionWrongRepository } from 'src/repositories/question-wrong.repository';
 import { AppQuestionSessionService } from 'src/app/question/session/app.question-session.service';
+import { AppQuestionService } from 'src/app/question/app.question.service';
+import { PhotoMapRepository } from 'src/repositories/photo-map-repository';
+import { AwsS3ApiAdapter } from 'src/external/aws-s3/aws-s3.api.adapter';
+import { NoticeAssetRepository } from 'src/repositories/notice-asset.repository';
 import { AppQuestionSharedService } from 'src/app/question/app.question-shared.service';
 import {
   editWorkbook,
@@ -68,11 +72,13 @@ describeMysql('Question Excel isolated MySQL integration', () => {
       new AnswerRepository(db.getRepository(Answer)),
       {} as any,
       db.manager,
-      {
-        findByQuestionId: (questionId) =>
-          db.manager.find(PhotoMap, { where: { questionId } }),
-      } as any,
-      {} as any,
+      new PhotoMapRepository(db.getRepository(PhotoMap)),
+      new AdminUploadService(
+        { deleteObject: async () => undefined } as unknown as AwsS3ApiAdapter,
+        new PhotoMapRepository(db.getRepository(PhotoMap)),
+        {} as NoticeAssetRepository,
+        db.manager,
+      ),
     );
     const module = await Test.createTestingModule({
       controllers: [AdminQuestionController],
@@ -626,7 +632,11 @@ describeMysql('Question Excel isolated MySQL integration', () => {
       { getElapsedMs: async () => 0 } as any,
       query,
       {} as any,
-      {} as any,
+      new AppQuestionService(
+        query,
+        new AnswerRepository(db.getRepository(Answer)),
+        new PhotoMapRepository(db.getRepository(PhotoMap)),
+      ),
       new AppQuestionSharedService(
         new AnswerRepository(db.getRepository(Answer)),
       ),

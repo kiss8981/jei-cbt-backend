@@ -4,6 +4,7 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
+import { upsertQuestionSearchIndex } from '../question-import/similarity/question-search-index.service';
 import { InjectEntityManager } from '@nestjs/typeorm';
 import { randomUUID } from 'crypto';
 import { EntityManager, In } from 'typeorm';
@@ -16,7 +17,6 @@ import { CommitQuestionExcelAdminDto } from 'src/dtos/admin/question/question-ex
 import {
   contentHash,
   digest,
-  ExcelQuestion,
   ExcelRow,
   EXCEL_MAX_BYTES,
   excelFields,
@@ -411,6 +411,7 @@ export class AdminQuestionExcelService {
                 }),
               );
           }
+          await upsertQuestionSearchIndex(manager, question.id);
           result.created++;
           result.questionIds.push(String(question.id));
         } else {
@@ -442,6 +443,7 @@ export class AdminQuestionExcelService {
               });
             }
           }
+          await upsertQuestionSearchIndex(manager, Number(row.questionId));
           result.updated++;
         }
       }

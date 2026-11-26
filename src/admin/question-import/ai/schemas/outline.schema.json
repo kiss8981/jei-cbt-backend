@@ -1,0 +1,105 @@
+{
+  "type": "object",
+  "properties": {
+    "documentTitle": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "regions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "questions",
+              "answer_key",
+              "item_metadata",
+              "listening_script",
+              "explanations",
+              "cover",
+              "toc",
+              "other"
+            ]
+          },
+          "label": {
+            "type": "string"
+          },
+          "round": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "subject": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "startRef": {
+            "type": "string"
+          },
+          "endRef": {
+            "type": "string"
+          },
+          "expectedQuestionCount": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "questionStarts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "number": {
+                  "type": "string"
+                },
+                "ref": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "number",
+                "ref"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "groupHeaderRefs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "label",
+          "round",
+          "subject",
+          "startRef",
+          "endRef",
+          "expectedQuestionCount",
+          "questionStarts",
+          "groupHeaderRefs"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "documentTitle",
+    "regions"
+  ],
+  "additionalProperties": false
+}

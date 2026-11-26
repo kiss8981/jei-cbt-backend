@@ -1,3 +1,5 @@
+import { AdminQuestionImportModule } from './admin/question-import/admin.question-import.module';
+import { AdminQuestionGroupModule } from './admin/question-group/admin.question-group.module';
 import { Module } from '@nestjs/common';
 import { AppController } from './app.controller';
 import { AppService } from './app.service';
@@ -45,6 +47,8 @@ import { AdminUserModule } from './admin/user/admin.user.module';
     AdminAuthModule,
     AdminQuestionSessionModule,
     AdminQuestionModule,
+    AdminQuestionGroupModule,
+    AdminQuestionImportModule,
     AdminExamModule,
     AdminUnitModule,
     AdminUploadModule,

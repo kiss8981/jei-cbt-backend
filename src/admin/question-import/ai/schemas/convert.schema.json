@@ -1,0 +1,144 @@
+{
+  "type": "object",
+  "properties": {
+    "decision": {
+      "type": "string",
+      "enum": [
+        "matching",
+        "single_choice",
+        "split",
+        "unsupported"
+      ]
+    },
+    "reason": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "options": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "image": {
+            "type": "integer"
+          },
+          "text": {
+            "type": "string"
+          },
+          "legible": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "image",
+          "text",
+          "legible"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "slots": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "pairs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "slot": {
+            "type": "string"
+          },
+          "option": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "slot",
+          "option"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "choices": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "option": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "text",
+          "option"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "answerIndexes": {
+      "type": "array",
+      "items": {
+        "type": "integer"
+      }
+    },
+    "parts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "choices": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "answerIndex": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "label",
+          "choices",
+          "answerIndex"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "confidence": {
+      "type": "number"
+    },
+    "notes": {
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "decision",
+    "reason",
+    "options",
+    "slots",
+    "pairs",
+    "choices",
+    "answerIndexes",
+    "parts",
+    "confidence",
+    "notes"
+  ],
+  "additionalProperties": false
+}

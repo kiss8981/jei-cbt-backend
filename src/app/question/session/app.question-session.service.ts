@@ -1,3 +1,4 @@
+import { shuffleKeepingGroups } from './group-order.util';
 import { Injectable } from '@nestjs/common';
 import { InjectEntityManager } from '@nestjs/typeorm';
 import { plainToInstance } from 'class-transformer';
@@ -83,8 +84,10 @@ export class AppQuestionSessionService {
         sessionMaps.map(async (map) => {
           const question = questions.find((q) => q.id == map.questionId);
 
+          const media = await this.appQuestionService.resultMedia(question);
           if (!map.userAnswer) {
             return {
+              ...media,
               title: question.title,
               questionId: question.id,
               isCorrect: null,
@@ -101,6 +104,7 @@ export class AppQuestionSessionService {
             );
 
           return {
+            ...media,
             title: question.title,
             questionId: question.id,
             isCorrect: map.isCorrect,
@@ -442,13 +446,11 @@ export class AppQuestionSessionService {
         );
 
         await this.questionSessionMapRepository.createMany(
-          questions
-            .sort(() => Math.random() - 0.5)
-            .map((question) => ({
-              questionSessionId: session.id,
-              questionId: question.id,
-              userId,
-            })),
+          shuffleKeepingGroups(questions).map((question) => ({
+            questionSessionId: session.id,
+            questionId: question.id,
+            userId,
+          })),
           transactionalEntityManager,
         );
 
@@ -498,8 +500,11 @@ export class AppQuestionSessionService {
     userId: number,
     createQuestionSessionByMockDto: CreateQuestionSessionByMockAppDto,
   ) {
-    const questions = await this.questionRepository.findByUnitIds(
-      createQuestionSessionByMockDto.unitIds,
+    const questions = shuffleKeepingGroups(
+      await this.questionRepository.findByUnitIds(
+        createQuestionSessionByMockDto.unitIds,
+      ),
+      createQuestionSessionByMockDto.count,
     );
 
     const session = await this.entityManager.transaction(
@@ -514,14 +519,11 @@ export class AppQuestionSessionService {
         );
 
         await this.questionSessionMapRepository.createMany(
-          questions
-            .sort(() => Math.random() - 0.5)
-            .slice(0, createQuestionSessionByMockDto.count)
-            .map((question) => ({
-              questionSessionId: session.id,
-              questionId: question.id,
-              userId,
-            })),
+          questions.map((question) => ({
+            questionSessionId: session.id,
+            questionId: question.id,
+            userId,
+          })),
           transactionalEntityManager,
         );
 
