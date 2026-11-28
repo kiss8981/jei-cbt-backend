@@ -8,6 +8,7 @@ import {
   AdminUser,
   AdminUserPayload,
 } from 'src/common/decorators/admin-user.decorator';
+import { cookieName } from 'src/common/constants/cookie-name';
 
 @Controller('/admin/auth')
 export class AdminAuthController {
@@ -27,21 +28,29 @@ export class AdminAuthController {
     const loginUserResponseDto =
       await this.adminAuthService.login(loginUserDto);
 
-    res.cookie('refreshToken-admin', loginUserResponseDto.refreshToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      maxAge: 7 * 24 * 60 * 60 * 1000,
-      domain: process.env.DOMAIN,
-    });
+    res.cookie(
+      cookieName('refreshToken-admin'),
+      loginUserResponseDto.refreshToken,
+      {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: 'lax',
+        maxAge: 7 * 24 * 60 * 60 * 1000,
+        domain: process.env.DOMAIN,
+      },
+    );
 
-    res.cookie('accessToken-admin', loginUserResponseDto.accessToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      maxAge: 1 * 60 * 60 * 1000,
-      domain: process.env.DOMAIN,
-    });
+    res.cookie(
+      cookieName('accessToken-admin'),
+      loginUserResponseDto.accessToken,
+      {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: 'lax',
+        maxAge: 1 * 60 * 60 * 1000,
+        domain: process.env.DOMAIN,
+      },
+    );
 
     return loginUserResponseDto;
   }
@@ -55,21 +64,29 @@ export class AdminAuthController {
       refreshTokenDto.refreshToken,
     );
 
-    res.cookie('refreshToken-admin', refreshTokenResponseDto.refreshToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      maxAge: 7 * 24 * 60 * 60 * 1000,
-      domain: process.env.DOMAIN,
-    });
+    res.cookie(
+      cookieName('refreshToken-admin'),
+      refreshTokenResponseDto.refreshToken,
+      {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: 'lax',
+        maxAge: 7 * 24 * 60 * 60 * 1000,
+        domain: process.env.DOMAIN,
+      },
+    );
 
-    res.cookie('accessToken-admin', refreshTokenResponseDto.accessToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      maxAge: 1 * 60 * 60 * 1000,
-      domain: process.env.DOMAIN,
-    });
+    res.cookie(
+      cookieName('accessToken-admin'),
+      refreshTokenResponseDto.accessToken,
+      {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: 'lax',
+        maxAge: 1 * 60 * 60 * 1000,
+        domain: process.env.DOMAIN,
+      },
+    );
 
     return refreshTokenResponseDto;
   }

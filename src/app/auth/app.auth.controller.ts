@@ -11,6 +11,7 @@ import {
   RequestPasswordResetAuthAppDto,
   VerifyPasswordResetAuthAppDto,
 } from 'src/dtos/app/auth/password-reset.auth.dto';
+import { cookieName } from 'src/common/constants/cookie-name';
 
 @Controller('auth')
 export class AppAuthController {
@@ -29,7 +30,7 @@ export class AppAuthController {
   ) {
     const loginUserResponseDto = await this.appAuthService.login(loginUserDto);
 
-    res.cookie('refreshToken', loginUserResponseDto.refreshToken, {
+    res.cookie(cookieName('refreshToken'), loginUserResponseDto.refreshToken, {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
       sameSite: 'lax',
@@ -37,7 +38,7 @@ export class AppAuthController {
       domain: process.env.DOMAIN,
     });
 
-    res.cookie('accessToken', loginUserResponseDto.accessToken, {
+    res.cookie(cookieName('accessToken'), loginUserResponseDto.accessToken, {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
       sameSite: 'lax',
@@ -56,14 +57,18 @@ export class AppAuthController {
     const registerUserResponseDto =
       await this.appAuthService.register(loginUserDto);
 
-    res.cookie('refreshToken', registerUserResponseDto.refreshToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      maxAge: 7 * 24 * 60 * 60 * 1000,
-      domain: process.env.DOMAIN,
-    });
-    res.cookie('accessToken', registerUserResponseDto.accessToken, {
+    res.cookie(
+      cookieName('refreshToken'),
+      registerUserResponseDto.refreshToken,
+      {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: 'lax',
+        maxAge: 7 * 24 * 60 * 60 * 1000,
+        domain: process.env.DOMAIN,
+      },
+    );
+    res.cookie(cookieName('accessToken'), registerUserResponseDto.accessToken, {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
       sameSite: 'lax',
@@ -82,15 +87,19 @@ export class AppAuthController {
       refreshTokenDto.refreshToken,
     );
 
-    res.cookie('refreshToken', refreshTokenResponseDto.refreshToken, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-      maxAge: 7 * 24 * 60 * 60 * 1000,
-      domain: process.env.DOMAIN,
-    });
+    res.cookie(
+      cookieName('refreshToken'),
+      refreshTokenResponseDto.refreshToken,
+      {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: 'lax',
+        maxAge: 7 * 24 * 60 * 60 * 1000,
+        domain: process.env.DOMAIN,
+      },
+    );
 
-    res.cookie('accessToken', refreshTokenResponseDto.accessToken, {
+    res.cookie(cookieName('accessToken'), refreshTokenResponseDto.accessToken, {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
       sameSite: 'lax',
@@ -108,13 +117,13 @@ export class AppAuthController {
     @User() user: UserPayload,
   ) {
     await this.appAuthService.signOut(user.sub);
-    res.clearCookie('accessToken', {
+    res.clearCookie(cookieName('accessToken'), {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
       sameSite: 'lax',
       domain: process.env.DOMAIN,
     });
-    res.clearCookie('refreshToken', {
+    res.clearCookie(cookieName('refreshToken'), {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
       sameSite: 'lax',
