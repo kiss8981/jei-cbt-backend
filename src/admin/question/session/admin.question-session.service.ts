@@ -3,6 +3,8 @@ import { plainToInstance } from 'class-transformer';
 import { GetQuestionSessionListQueryAdminDto } from 'src/dtos/admin/question/get-question-session-list-query.admin.dto';
 import { GetQuestionSessionListAdminDto } from 'src/dtos/admin/question/get-question-session-list.admin.dto';
 import { createPaginationDto } from 'src/dtos/common/pagination.dto';
+import { SessionType } from 'src/common/constants/session-type.enum';
+import { QuestionSessionMapRepository } from 'src/repositories/question-session-map.repository';
 import { QuestionSessionSegmentRepository } from 'src/repositories/question-session-segment.repository';
 import { QuestionSessionRepository } from 'src/repositories/question-session.repository';
 import { UserRepository } from 'src/repositories/user.repository';
@@ -13,6 +15,7 @@ export class AdminQuestionSessionService {
     private readonly questionSessionRepository: QuestionSessionRepository,
     private readonly userRepository: UserRepository,
     private readonly questionSessionSegmentRepository: QuestionSessionSegmentRepository,
+    private readonly questionSessionMapRepository: QuestionSessionMapRepository,
   ) {}
 
   async getAll(
@@ -58,6 +61,11 @@ export class AdminQuestionSessionService {
       await this.questionSessionSegmentRepository.getElapsedMsByUserIds(
         Array.from(new Set(sessions.map((s) => s.userId))),
       );
+    // 점수는 모의고사만 낸다. 다른 학습은 문제를 이어서 푸는 방식이라 '몇 문제 중 몇 개'가 정해지지 않는다.
+    const mockScores =
+      await this.questionSessionMapRepository.getScoresBySessionIds(
+        sessions.filter((s) => s.type === SessionType.MOCK).map((s) => s.id),
+      );
 
     return plainToInstance(
       createPaginationDto(GetQuestionSessionListAdminDto),
@@ -70,6 +78,7 @@ export class AdminQuestionSessionService {
           const elapsedMsUser = elapsedMsUsers.find(
             (e) => e.userId == session.userId,
           );
+          const score = mockScores.find((m) => m.sessionId == session.id);
           return plainToInstance(
             GetQuestionSessionListAdminDto,
             {
@@ -83,6 +92,9 @@ export class AdminQuestionSessionService {
               elapsedMs30d: elapsedMsUser ? elapsedMsUser.durationMs30Days : 0,
               elapsedMsToday: elapsedMsUser ? elapsedMsUser.durationMsToday : 0,
               elapsedMsTotal: elapsedMsUser ? elapsedMsUser.durationMsTotal : 0,
+              totalQuestions: score ? score.totalQuestions : null,
+              answeredQuestions: score ? score.answeredQuestions : null,
+              correctAnswers: score ? score.correctAnswers : null,
             },
             { excludeExtraneousValues: true },
           );

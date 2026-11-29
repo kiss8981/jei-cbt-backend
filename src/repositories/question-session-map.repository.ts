@@ -181,4 +181,40 @@ export class QuestionSessionMapRepository {
       where: { questionSessionId: sessionId },
     });
   }
+
+  /**
+   * 세션별 문제 수·푼 문제 수·맞은 문제 수.
+   * 학생 결과 화면(getSessionResult)과 같은 기준이다: 전체 문제 수를 분모로 하고, 안 푼 문제는 맞은 것으로 치지 않는다.
+   */
+  async getScoresBySessionIds(sessionIds: number[]) {
+    if (sessionIds.length === 0) return [];
+    const rows = await this.questionSessionMapRepository
+      .createQueryBuilder('qsm')
+      .select('qsm.questionSessionId', 'sessionId')
+      .addSelect('COUNT(*)', 'totalQuestions')
+      .addSelect(
+        'SUM(CASE WHEN qsm.answeredAt IS NOT NULL THEN 1 ELSE 0 END)',
+        'answeredQuestions',
+      )
+      .addSelect(
+        'SUM(CASE WHEN qsm.isCorrect = true THEN 1 ELSE 0 END)',
+        'correctAnswers',
+      )
+      .where('qsm.questionSessionId IN (:...sessionIds)', { sessionIds })
+      .groupBy('qsm.questionSessionId')
+      .getRawMany<{
+        sessionId: string;
+        totalQuestions: string;
+        answeredQuestions: string;
+        correctAnswers: string;
+      }>();
+
+    // MySQL은 COUNT/SUM과 bigint를 문자열로 돌려주므로 숫자로 바꾼다.
+    return rows.map((row) => ({
+      sessionId: Number(row.sessionId),
+      totalQuestions: Number(row.totalQuestions),
+      answeredQuestions: Number(row.answeredQuestions),
+      correctAnswers: Number(row.correctAnswers),
+    }));
+  }
 }
