@@ -31,6 +31,7 @@ import { AdminQuestionExcelService } from './admin.question-excel.service';
     ]),
   ],
   controllers: [AdminQuestionController],
+  exports: [AdminQuestionService],
   providers: [
     AdminQuestionService,
     AdminQuestionExcelService,

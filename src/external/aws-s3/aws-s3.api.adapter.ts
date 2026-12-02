@@ -11,6 +11,8 @@ import {
   CopyObjectCommand,
   DeleteObjectCommand,
   HeadObjectCommand,
+  ListObjectsV2Command,
+  DeleteObjectsCommand,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { CustomHttpException } from 'src/common/filters/custom-http.exception';
@@ -80,25 +82,146 @@ export class AwsS3ApiAdapter {
   }
 
   async getObject(key: string): Promise<string> {
+    return (await this.getObjectBuffer(key)).toString('base64');
+  }
+
+  async getObjectBuffer(
+    key: string,
+    maxBytes?: number,
+    abortSignal?: AbortSignal,
+  ): Promise<Buffer> {
+    return this.readObject(key, undefined, maxBytes, abortSignal);
+  }
+
+  async getObjectRange(
+    key: string,
+    start: number,
+    end: number,
+  ): Promise<Buffer> {
+    if (
+      !Number.isSafeInteger(start) ||
+      !Number.isSafeInteger(end) ||
+      start < 0 ||
+      end < start
+    )
+      throw new CustomHttpException(ErrorCodes.S3_FILE_GET_ERROR);
+    return this.readObject(key, 'bytes=' + start + '-' + end, end - start + 1);
+  }
+
+  private async readObject(
+    key: string,
+    range?: string,
+    maxBytes?: number,
+    abortSignal?: AbortSignal,
+  ) {
     try {
-      const command = new GetObjectCommand({
+      const result = await this.s3Client.send(
+        new GetObjectCommand({
+          Bucket: this.bucketName,
+          Key: key,
+          Range: range,
+        }),
+        { abortSignal },
+      );
+      const body = result.Body;
+      if (!body) throw new Error('Missing object body.');
+      if (maxBytes == null)
+        return Buffer.from(await body.transformToByteArray());
+      if (result.ContentLength > maxBytes) {
+        if ('destroy' in body) body.destroy();
+        throw new CustomHttpException(ErrorCodes.IMPORT_FILE_TOO_LARGE);
+      }
+      const segments: Buffer[] = [];
+      let length = 0;
+      if (!(Symbol.asyncIterator in body))
+        throw new Error('Unsupported object body.');
+      for await (const chunk of body) {
+        const segment = Buffer.from(chunk);
+        length += segment.length;
+        if (length > maxBytes)
+          throw new CustomHttpException(ErrorCodes.IMPORT_FILE_TOO_LARGE);
+        segments.push(segment);
+      }
+      return Buffer.concat(segments, length);
+    } catch (error) {
+      if (error instanceof CustomHttpException) throw error;
+      throw new CustomHttpException(ErrorCodes.S3_FILE_GET_ERROR);
+    }
+  }
+
+  async putObject(
+    key: string,
+    buffer: Buffer,
+    contentType: string,
+    acl: 'public-read' | 'private' = 'private',
+  ) {
+    await this.s3Client.send(
+      new PutObjectCommand({
         Bucket: this.bucketName,
         Key: key,
-      });
+        Body: buffer,
+        ContentType: contentType,
+        ACL: acl,
+      }),
+    );
+  }
 
-      const response = await this.s3Client.send(command);
-
-      if (!response.Body) {
-        throw new CustomHttpException(ErrorCodes.S3_FILE_GET_ERROR);
-      }
-
-      const bytes = await response.Body.transformToByteArray(); // Uint8Array
-      const base64 = Buffer.from(bytes).toString('base64');
-
-      return base64;
+  async getObjectSize(key: string): Promise<number | null> {
+    try {
+      const result = await this.s3Client.send(
+        new HeadObjectCommand({ Bucket: this.bucketName, Key: key }),
+      );
+      return result.ContentLength ?? null;
     } catch (error) {
-      this.logger.error(`Failed to get object with key: ${key}`, error.stack);
+      if (error.name === 'NotFound' || error.$metadata?.httpStatusCode === 404)
+        return null;
       throw new CustomHttpException(ErrorCodes.S3_FILE_GET_ERROR);
+    }
+  }
+
+  async listPrefix(
+    prefix: string,
+  ): Promise<{ key: string; lastModified?: Date }[]> {
+    if (!prefix || !prefix.endsWith('/'))
+      throw new CustomHttpException(ErrorCodes.VALIDATION_FAILED);
+    const objects: { key: string; lastModified?: Date }[] = [];
+    let token: string | undefined;
+    do {
+      const page = await this.s3Client.send(
+        new ListObjectsV2Command({
+          Bucket: this.bucketName,
+          Prefix: prefix,
+          ContinuationToken: token,
+        }),
+      );
+      objects.push(
+        ...(page.Contents ?? []).flatMap((object) =>
+          object.Key
+            ? [{ key: object.Key, lastModified: object.LastModified }]
+            : [],
+        ),
+      );
+      token = page.NextContinuationToken;
+    } while (token);
+    return objects;
+  }
+
+  async deletePrefix(prefix: string) {
+    const objects = await this.listPrefix(prefix);
+    for (let offset = 0; offset < objects.length; offset += 1000) {
+      const result = await this.s3Client.send(
+        new DeleteObjectsCommand({
+          Bucket: this.bucketName,
+          Delete: {
+            Objects: objects
+              .slice(offset, offset + 1000)
+              .map(({ key }) => ({ Key: key })),
+            Quiet: true,
+          },
+        }),
+      );
+      if (result.Errors?.length)
+        throw new CustomHttpException(ErrorCodes.S3_FILE_DELETE_ERROR);
     }
   }
 
@@ -150,13 +273,14 @@ export class AwsS3ApiAdapter {
     key: string,
     contentType: string,
     expiresInSeconds: number = this.defaultExpiresInSeconds,
+    acl: 'public-read' | 'private' = 'public-read',
   ): Promise<string> {
     try {
       const command = new PutObjectCommand({
         Bucket: this.bucketName,
         Key: key,
         ContentType: contentType,
-        ACL: 'public-read',
+        ACL: acl,
       });
 
       const url = await getSignedUrl(this.s3Client, command, {

@@ -1,13 +1,22 @@
-import { Column, Entity, JoinColumn, ManyToOne, OneToMany } from 'typeorm';
+import {
+  Column,
+  Entity,
+  Index,
+  JoinColumn,
+  ManyToOne,
+  OneToMany,
+} from 'typeorm';
 import { BaseEntity } from './base.entity';
 import { QuestionType } from 'src/common/constants/question-type.enum';
 import { Answer } from './answer.entity';
 import { Unit } from './unit.entity';
 import { QuestionSessionMap } from './question-session-map.entity';
 import { PhotoMap } from './photo-map.entity';
+import { QuestionGroup } from './question-group.entity';
 import { QuestionWrong } from './question-wrong.entity';
 
 @Entity()
+@Index('ix_question_group_order', ['groupId', 'groupOrder'])
 export class Question extends BaseEntity {
   @Column({
     type: 'enum',
@@ -36,6 +45,28 @@ export class Question extends BaseEntity {
 
   @Column()
   unitId: number;
+
+  @Column('bigint', { nullable: true })
+  groupId: number | null;
+
+  @ManyToOne(() => QuestionGroup, (group) => group.questions, {
+    nullable: true,
+  })
+  @JoinColumn({ name: 'groupId' })
+  group: QuestionGroup | null;
+
+  @Column('int', { nullable: true })
+  groupOrder: number | null;
+
+  @Index('ix_question_source_job')
+  @Column('bigint', { nullable: true })
+  sourceImportJobId: number | null;
+
+  @Column('varchar', { length: 255, nullable: true })
+  sourceLabel: string | null;
+
+  @Column('varchar', { length: 20, nullable: true })
+  sourceNumber: string | null;
 
   @OneToMany(() => QuestionSessionMap, (qsm) => qsm.question)
   questionSessionMaps: QuestionSessionMap[];

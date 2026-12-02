@@ -1,4 +1,4 @@
-import { IsNumberString, IsOptional, IsString } from 'class-validator';
+import { IsIn, IsNumberString, IsOptional, IsString } from 'class-validator';
 import { QuestionType } from 'src/common/constants/question-type.enum';
 import { toArray, toEnumArray } from 'src/utils/toArray';
 
@@ -24,4 +24,13 @@ export class GetQuestionListQueryAdminDto {
   @IsOptional()
   @IsString()
   keyword?: string;
+
+  @IsOptional()
+  @IsNumberString()
+  sourceImportJobId?: number;
+
+  /** rows: 세트를 한 줄로 세는 목록 */
+  @IsOptional()
+  @IsIn(['rows'])
+  view?: 'rows';
 }

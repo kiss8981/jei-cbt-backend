@@ -26,6 +26,27 @@ export class GetQuestionAdminDto {
 
   @Expose()
   createdAt: Date;
+
+  @Expose()
+  group: {
+    id: number;
+    title: string | null;
+    passage: string | null;
+    version: number;
+    photos: GetPhotoMappingAdminDto[];
+  } | null;
+
+  @Expose()
+  groupOrder: number | null;
+
+  @Expose()
+  sourceImportJobId: number | null;
+
+  @Expose()
+  sourceLabel: string | null;
+
+  @Expose()
+  sourceNumber: string | null;
 }
 
 export class GetTrueFalseQuestionAdminDto extends GetQuestionAdminDto {
@@ -50,7 +71,12 @@ export class GetMultipleChoiceQuestionAdminDto extends GetQuestionAdminDto {
   isMultipleAnswer: boolean; // 다중 정답 여부 서비스단에서 관리 프론트 미사용
 
   @Expose()
-  choices: { id: number; content: string; isCorrect: boolean }[];
+  choices: {
+    id: number;
+    content: string;
+    isCorrect: boolean;
+    image: GetPhotoMappingAdminDto | null;
+  }[];
 }
 
 export class GetMatchingQuestionAdminDto extends GetQuestionAdminDto {

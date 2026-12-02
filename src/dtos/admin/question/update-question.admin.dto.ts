@@ -1,17 +1,13 @@
-import { Expose, Type } from 'class-transformer';
+import { Type } from 'class-transformer';
 import {
   IsArray,
   IsBoolean,
-  IsEnum,
   IsNotEmpty,
   IsNumber,
   IsOptional,
   IsString,
-  ValidateIf,
   ValidateNested,
 } from 'class-validator';
-import { QuestionType } from 'src/common/constants/question-type.enum';
-import { UpdatePhotoMappingAdminDto } from '../upload/update-photo-mapping.admin.dto';
 
 export class UpdateQuestionAdminDto {
   // @IsEnum(QuestionType, { message: '유효하지 않은 문제 유형입니다.' })
@@ -39,6 +35,9 @@ export class UpdateQuestionAdminDto {
   answersForCorrectAnswerForTrueFalse?: boolean; // 진위형 정답
 
   @IsOptional()
+  @IsArray()
+  @ValidateNested({ each: true })
+  @Type(() => UpdateQuestionMultipleChoiceAdminDto)
   answersForMultipleChoice?: UpdateQuestionMultipleChoiceAdminDto[]; // 선다형 보기 목록
 
   @IsOptional()
@@ -57,6 +56,14 @@ export class UpdateQuestionAdminDto {
 
   @IsOptional()
   answersForInterview?: string; // 면접형 정답
+
+  @IsOptional()
+  @IsNumber()
+  groupId?: number | null;
+
+  @IsOptional()
+  @IsNumber()
+  groupOrder?: number | null;
 }
 
 export class UpdateQuestionSortAnswerAdminDto {
@@ -123,4 +130,8 @@ export class UpdateQuestionMultipleChoiceAdminDto {
   @IsBoolean({ message: '정답 여부는 true 또는 false여야 합니다.' })
   @IsNotEmpty({ message: '보기의 정답 여부는 필수입니다.' })
   isCorrect: boolean; // 정답 여부 // 여러 개 정답 가능
+
+  @IsOptional()
+  @IsString()
+  imageKey?: string | null;
 }

@@ -1,0 +1,189 @@
+{
+  "type": "object",
+  "properties": {
+    "answers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "regionId": {
+            "type": "string"
+          },
+          "number": {
+            "type": "string"
+          },
+          "raw": {
+            "type": "string"
+          },
+          "choiceIndexes": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            }
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "alternatives": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "openEnded": {
+            "type": "boolean"
+          },
+          "ref": {
+            "type": "string"
+          },
+          "cell": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "r": {
+                "type": "integer"
+              },
+              "c": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "r",
+              "c"
+            ],
+            "additionalProperties": false
+          },
+          "figure": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "page": {
+                "type": "integer"
+              },
+              "bbox": {
+                "type": "array",
+                "items": {
+                  "type": "number"
+                }
+              }
+            },
+            "required": [
+              "page",
+              "bbox"
+            ]
+          }
+        },
+        "required": [
+          "regionId",
+          "number",
+          "raw",
+          "choiceIndexes",
+          "text",
+          "alternatives",
+          "openEnded",
+          "ref",
+          "cell",
+          "figure"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "metadata": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "regionId": {
+            "type": "string"
+          },
+          "number": {
+            "type": "string"
+          },
+          "subArea": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "standard": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "regionId",
+          "number",
+          "subArea",
+          "standard"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "explanations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "regionId": {
+            "type": "string"
+          },
+          "number": {
+            "type": "string"
+          },
+          "text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "ref": {
+            "type": "string"
+          },
+          "cell": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "r": {
+                "type": "integer"
+              },
+              "c": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "r",
+              "c"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "regionId",
+          "number",
+          "text",
+          "ref",
+          "cell"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "answers",
+    "metadata",
+    "explanations"
+  ],
+  "additionalProperties": false
+}

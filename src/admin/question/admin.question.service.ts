@@ -3,15 +3,12 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { InjectEntityManager, InjectRepository } from '@nestjs/typeorm';
-import { plainToClass, plainToInstance } from 'class-transformer';
+import { InjectEntityManager } from '@nestjs/typeorm';
+import { plainToInstance } from 'class-transformer';
 import { ErrorCodes } from 'src/common/constants/error-code.enum';
 import { QuestionType } from 'src/common/constants/question-type.enum';
 import { CustomHttpException } from 'src/common/filters/custom-http.exception';
-import {
-  CreateQuestionAdminDto,
-  CreateQuestionMultipleChoiceAdminDto,
-} from 'src/dtos/admin/question/create-question.admin.dto';
+import { CreateQuestionAdminDto } from 'src/dtos/admin/question/create-question.admin.dto';
 import {
   UpdateQuestionAdminDto,
   UpdateQuestionMatchingAdminDto,
@@ -20,14 +17,17 @@ import {
   UpdateQuestionSortAnswerAdminDto,
 } from 'src/dtos/admin/question/update-question.admin.dto';
 import { GetQuestionListQueryAdminDto } from 'src/dtos/admin/question/get-question-list-query.admin.dto';
-import { GetQuestionListAdminDto } from 'src/dtos/admin/question/get-question-list.admin.dto';
+import {
+  GetQuestionListAdminDto,
+  QuestionListRowsAdminDto,
+} from 'src/dtos/admin/question/get-question-list.admin.dto';
+import { buildQuestionRows } from './question-rows';
 import {
   GetCompletionQuestionAdminDto,
   GetInterviewQuestionAdminDto,
   GetMatchingQuestionAdminDto,
   GetMultipleChoiceQuestionAdminDto,
   GetMultipleShortAnswerQuestionAdminDto,
-  GetQuestionAdminDto,
   GetShortAnswerQuestionAdminDto,
   GetTrueFalseQuestionAdminDto,
 } from 'src/dtos/admin/question/get-question.admin.dto';
@@ -40,9 +40,23 @@ import { AnswerRepository } from 'src/repositories/answer.repository';
 import { PhotoMapRepository } from 'src/repositories/photo-map-repository';
 import { QuestionRepository } from 'src/repositories/question.repository';
 import { UnitRepository } from 'src/repositories/unit.repository';
-import { EntityManager, In, Repository } from 'typeorm';
-import { AdminUploadService } from '../upload/admin.upload.service';
-import { PhotoMappingTypeEnum } from 'src/common/constants/photo-mapping-type.enum';
+import { EntityManager, In } from 'typeorm';
+import {
+  AdminUploadService,
+  PhotoChanges,
+} from '../upload/admin.upload.service';
+import { QuestionGroup } from 'src/entities/question-group.entity';
+import { QuestionSearchIndex } from 'src/entities/question-search-index.entity';
+import { upsertQuestionSearchIndex } from '../question-import/similarity/question-search-index.service';
+
+type CreateQuestionExtras = Pick<
+  Partial<Question>,
+  | 'groupId'
+  | 'groupOrder'
+  | 'sourceImportJobId'
+  | 'sourceLabel'
+  | 'sourceNumber'
+>;
 @Injectable()
 export class AdminQuestionService {
   constructor(
@@ -60,7 +74,7 @@ export class AdminQuestionService {
     limit: number,
     query: GetQuestionListQueryAdminDto,
   ) {
-    const { keyword, unitIds, questionTypes } = query;
+    const { keyword, unitIds, questionTypes, sourceImportJobId } = query;
 
     const [questions, total] = await this.questionRepository.findAndCount(
       page,
@@ -69,6 +83,7 @@ export class AdminQuestionService {
         keyword,
         unitIds,
         questionTypes,
+        sourceImportJobId,
       },
     );
 
@@ -108,6 +123,10 @@ export class AdminQuestionService {
               unitId: question.unitId,
               unitName: unit.name,
               createdAt: question.createdAt,
+              groupId: question.groupId,
+              sourceImportJobId: question.sourceImportJobId,
+              sourceLabel: question.sourceLabel,
+              sourceNumber: question.sourceNumber,
             },
             { excludeExtraneousValues: true },
           );
@@ -121,6 +140,41 @@ export class AdminQuestionService {
       },
     );
   }
+  /** 세트를 한 줄로 세는 목록. 기존 getAll 응답 형식은 그대로 둔다. */
+  async getRows(
+    page: number,
+    limit: number,
+    query: GetQuestionListQueryAdminDto,
+  ): Promise<QuestionListRowsAdminDto> {
+    const pageNum = Math.max(1, Number(page) || 1);
+    const perPage = Math.max(1, Number(limit) || 40);
+    const { keyword, unitIds, questionTypes, sourceImportJobId } = query;
+    const result = await this.questionRepository.findRowsAndCount(
+      pageNum,
+      perPage,
+      { keyword, unitIds, questionTypes, sourceImportJobId },
+    );
+    const unitIdList = [
+      ...new Set(result.questions.map((question) => Number(question.unitId))),
+    ];
+    const units = unitIdList.length
+      ? await this.unitRepository.findByIds(unitIdList)
+      : [];
+    return {
+      items: buildQuestionRows(
+        result.rows,
+        result.questions,
+        result.matchedIds,
+        new Map(units.map((unit) => [Number(unit.id), unit.name])),
+      ),
+      totalCount: result.totalCount,
+      perPage,
+      pageNum,
+      totalQuestions: result.totalQuestions,
+      totalGroups: result.totalGroups,
+    };
+  }
+
   private async updateQuestionByTrueFalseAnswer(
     questionId: number,
     dto: boolean,
@@ -244,45 +298,64 @@ export class AdminQuestionService {
     questionId: number,
     dtos: UpdateQuestionMultipleChoiceAdminDto[],
     manager: EntityManager,
+    changes: PhotoChanges,
   ) {
     const existingAnswers = await this.answerRepository.findByQuestionId(
       questionId,
       manager,
     );
 
-    const incomingIds = dtos.map((dto) => dto.id).filter((id) => id !== null);
-    const answersToDelete = existingAnswers.filter(
-      (answer) => !incomingIds.includes(Number(answer.id)),
+    const ids = dtos.flatMap((dto) => (dto.id == null ? [] : [String(dto.id)]));
+    const existingIds = new Set(
+      existingAnswers.map((answer) => String(answer.id)),
     );
-
-    if (answersToDelete.length > 0) {
+    if (
+      new Set(ids).size !== ids.length ||
+      ids.some((id) => !existingIds.has(id))
+    ) {
+      throw new BadRequestException('해당 문제의 유효한 보기 ID를 사용하세요.');
+    }
+    const deleted = existingAnswers.filter(
+      (answer) => !ids.includes(String(answer.id)),
+    );
+    for (const answer of deleted)
+      await this.adminUploadService.removeMappings(
+        manager,
+        { answerId: answer.id },
+        changes,
+      );
+    if (deleted.length)
       await this.answerRepository.deleteByIds(
-        answersToDelete.map((a) => a.id),
+        deleted.map((answer) => answer.id),
         manager,
       );
-    }
 
     for (const dto of dtos) {
-      if (!dto.id) {
-        await this.answerRepository.create(
-          {
-            content: dto.content,
-            isCorrect: dto.isCorrect,
-            questionId: questionId,
-          },
-          manager,
-        );
-      } else {
-        await this.answerRepository.updateById(
-          dto.id,
-          {
-            content: dto.content,
-            isCorrect: dto.isCorrect,
-          },
-          manager,
-        );
+      const fields = { content: dto.content, isCorrect: dto.isCorrect };
+      const answerId =
+        dto.id ??
+        (await this.answerRepository.create({ ...fields, questionId }, manager))
+          .id;
+      if (dto.id != null)
+        await this.answerRepository.updateById(answerId, fields, manager);
+      if (dto.imageKey !== undefined) {
+        const target = { answerId };
+        if (dto.imageKey === null || dto.imageKey.startsWith('tmp/'))
+          await this.adminUploadService.removeMappings(
+            manager,
+            target,
+            changes,
+          );
+        if (dto.imageKey)
+          await this.adminUploadService.applyPhotoMappings(
+            manager,
+            target,
+            [{ key: dto.imageKey, orderIndex: 1, delete: false }],
+            changes,
+          );
       }
     }
+    return deleted.length > 0 || dtos.some((dto) => dto.imageKey !== undefined);
   }
 
   private async updateQuestionByMatchingAnswer(
@@ -427,93 +500,154 @@ export class AdminQuestionService {
   }
 
   async create(dto: CreateQuestionAdminDto) {
-    const questionId = await this.entityManager.transaction(async (manager) => {
-      await manager.findOneOrFail(Unit, {
-        where: { id: dto.unitId },
-        lock: { mode: 'pessimistic_write' },
-      });
-      const question = await this.questionRepository.create(
-        {
-          title: dto.title,
-          type: dto.type,
-          explanation: dto.explanation,
-          additionalText: dto.additionalText,
-          unitId: dto.unitId,
-        },
-        manager,
-      );
-
-      switch (dto.type) {
-        case QuestionType.TRUE_FALSE:
-          const answer = await this.createTrueFalseQuestion(
-            question,
-            dto,
-            manager,
-          );
-          question.answers = [answer];
-          break;
-        case QuestionType.MULTIPLE_CHOICE:
-        case QuestionType.MULTIPLE_CHOICE_INPUT:
-          const answers = await this.createMultipleChoiceQuestion(
-            question,
-            dto,
-            manager,
-          );
-          question.answers = answers;
-          break;
-        case QuestionType.MATCHING:
-          const matchingAnswers = await this.createMatchingQuestion(
-            question,
-            dto,
-            manager,
-          );
-          question.answers = matchingAnswers;
-          break;
-        case QuestionType.SHORT_ANSWER:
-          const shortAnswers = await this.createShortAnswerQuestion(
-            question,
-            dto,
-            manager,
-          );
-          question.answers = shortAnswers;
-          break;
-        case QuestionType.COMPLETION:
-          const completionAnswers = await this.createCompletionQuestion(
-            question,
-            dto,
-            manager,
-          );
-          question.answers = completionAnswers;
-          break;
-        case QuestionType.MULTIPLE_SHORT_ANSWER:
-          const multipleShortAnswers =
-            await this.createMultipleShortAnswerQuestion(
-              question,
-              dto,
-              manager,
-            );
-          question.answers = multipleShortAnswers;
-          break;
-
-        case QuestionType.INTERVIEW:
-          const interviewAnswer = await this.createInterviewQuestion(
-            question,
-            dto,
-            manager,
-          );
-          question.answers = [interviewAnswer];
-          break;
-        default:
-          break;
-      }
-
-      return question.id;
-    });
-
+    const { question } = await this.entityManager.transaction((manager) =>
+      this.createWithManager(dto, manager),
+    );
     return {
-      questionId,
+      questionId: question.id,
       message: '문제가 성공적으로 생성되었습니다.',
     };
+  }
+
+  async createWithManager(
+    dto: CreateQuestionAdminDto,
+    manager: EntityManager,
+    extras?: CreateQuestionExtras,
+  ) {
+    await manager.findOneOrFail(Unit, {
+      where: { id: dto.unitId },
+      lock: { mode: 'pessimistic_write' },
+    });
+    await this.validateGroup(
+      manager,
+      dto.unitId,
+      extras?.groupId,
+      extras?.groupOrder,
+    );
+    const question = await this.questionRepository.create(
+      {
+        title: dto.title,
+        type: dto.type,
+        explanation: dto.explanation,
+        additionalText: dto.additionalText,
+        unitId: dto.unitId,
+        ...extras,
+      },
+      manager,
+    );
+
+    switch (dto.type) {
+      case QuestionType.TRUE_FALSE:
+        const answer = await this.createTrueFalseQuestion(
+          question,
+          dto,
+          manager,
+        );
+        question.answers = [answer];
+        break;
+      case QuestionType.MULTIPLE_CHOICE:
+      case QuestionType.MULTIPLE_CHOICE_INPUT:
+        const answers = await this.createMultipleChoiceQuestion(
+          question,
+          dto,
+          manager,
+        );
+        question.answers = answers;
+        break;
+      case QuestionType.MATCHING:
+        const matchingAnswers = await this.createMatchingQuestion(
+          question,
+          dto,
+          manager,
+        );
+        question.answers = matchingAnswers;
+        break;
+      case QuestionType.SHORT_ANSWER:
+        const shortAnswers = await this.createShortAnswerQuestion(
+          question,
+          dto,
+          manager,
+        );
+        question.answers = shortAnswers;
+        break;
+      case QuestionType.COMPLETION:
+        const completionAnswers = await this.createCompletionQuestion(
+          question,
+          dto,
+          manager,
+        );
+        question.answers = completionAnswers;
+        break;
+      case QuestionType.MULTIPLE_SHORT_ANSWER:
+        const multipleShortAnswers =
+          await this.createMultipleShortAnswerQuestion(question, dto, manager);
+        question.answers = multipleShortAnswers;
+        break;
+
+      case QuestionType.INTERVIEW:
+        const interviewAnswer = await this.createInterviewQuestion(
+          question,
+          dto,
+          manager,
+        );
+        question.answers = [interviewAnswer];
+        break;
+      default:
+        break;
+    }
+
+    await upsertQuestionSearchIndex(manager, question.id);
+    return {
+      question,
+      answerIds: (question.answers ?? [])
+        .filter((answer) => answer.pairingAnswerId == null)
+        .map((answer) => Number(answer.id)),
+    };
+  }
+
+  private async validateGroup(
+    manager: EntityManager,
+    unitId: number,
+    groupId?: number | null,
+    groupOrder?: number | null,
+    questionId?: number,
+  ) {
+    if (groupId == null && groupOrder == null) return;
+    if (
+      !Number.isSafeInteger(Number(groupId)) ||
+      !Number.isSafeInteger(Number(groupOrder)) ||
+      groupId < 1 ||
+      groupOrder < 1 ||
+      groupId == null ||
+      groupOrder == null
+    )
+      throw new CustomHttpException(ErrorCodes.IMPORT_GROUP_CONFLICT);
+    const group = await manager.findOne(QuestionGroup, {
+      where: { id: groupId },
+      lock: { mode: 'pessimistic_write' },
+    });
+    const member = await manager.findOneBy(Question, { groupId, groupOrder });
+    if (
+      !group ||
+      Number(group.unitId) !== Number(unitId) ||
+      (member && Number(member.id) !== Number(questionId))
+    )
+      throw new CustomHttpException(ErrorCodes.IMPORT_GROUP_CONFLICT);
+  }
+
+  private async removeEmptyGroup(
+    manager: EntityManager,
+    groupId: number | null,
+    changes: PhotoChanges,
+  ) {
+    if (groupId == null || (await manager.existsBy(Question, { groupId })))
+      return;
+    await manager.softDelete(QuestionGroup, groupId);
+    await this.adminUploadService.removeMappings(
+      manager,
+      { questionGroupId: groupId },
+      changes,
+    );
   }
 
   async deleteMany(questionIds: number[]) {
@@ -528,7 +662,8 @@ export class AdminQuestionService {
       );
     }
     const ids = [...new Set(questionIds)].sort((a, b) => a - b);
-    return this.entityManager.transaction(async (manager) => {
+    const changes: PhotoChanges = { copied: [], obsolete: [] };
+    const result = await this.entityManager.transaction(async (manager) => {
       const original = await manager.find(Question, {
         where: { id: In(ids) },
         withDeleted: true,
@@ -558,24 +693,55 @@ export class AdminQuestionService {
           Question,
           active.map((question) => question.id),
         );
+      if (active.length) {
+        const activeIds = active.map((question) => question.id);
+        await manager.delete(QuestionSearchIndex, {
+          questionId: In(activeIds),
+        });
+        const answers = await manager.findBy(Answer, {
+          questionId: In(activeIds),
+        });
+        for (const answer of answers)
+          await this.adminUploadService.removeMappings(
+            manager,
+            { answerId: answer.id },
+            changes,
+          );
+        for (const groupId of new Set(
+          active.map((question) => question.groupId),
+        ))
+          await this.removeEmptyGroup(manager, groupId, changes);
+      }
       return {
         deletedCount: active.length,
         alreadyDeletedCount: current.length - active.length,
       };
     });
+    if (changes.obsolete.length)
+      await this.adminUploadService.cleanPhotoObjects(changes.obsolete);
+    return result;
   }
 
   async update(id: number, dto: UpdateQuestionAdminDto) {
-    await this.entityManager.transaction(async (manager) => {
-      const question = await manager.findOne(Question, { where: { id } });
-      if (!question)
-        throw new CustomHttpException(ErrorCodes.QUESTION_NOT_FOUND);
-      await manager.findOneOrFail(Unit, {
-        where: { id: question.unitId },
-        lock: { mode: 'pessimistic_write' },
+    const changes: PhotoChanges = { copied: [], obsolete: [] };
+    try {
+      await this.entityManager.transaction(async (manager) => {
+        const question = await manager.findOne(Question, { where: { id } });
+        if (!question)
+          throw new CustomHttpException(ErrorCodes.QUESTION_NOT_FOUND);
+        await manager.findOneOrFail(Unit, {
+          where: { id: question.unitId },
+          lock: { mode: 'pessimistic_write' },
+        });
+        await this.updateWithManager(id, dto, manager, changes);
       });
-      await this.updateWithManager(id, dto, manager);
-    });
+    } catch (error) {
+      if (changes.copied.length)
+        await this.adminUploadService.cleanPhotoObjects(changes.copied);
+      throw error;
+    }
+    if (changes.obsolete.length)
+      await this.adminUploadService.cleanPhotoObjects(changes.obsolete);
     return this.getById(id);
   }
 
@@ -583,6 +749,7 @@ export class AdminQuestionService {
     id: number,
     dto: UpdateQuestionAdminDto,
     manager: EntityManager,
+    changes: PhotoChanges,
   ) {
     const question = await manager.findOne(Question, {
       where: { id },
@@ -590,15 +757,36 @@ export class AdminQuestionService {
     });
     if (!question) throw new CustomHttpException(ErrorCodes.QUESTION_NOT_FOUND);
 
+    const groupId = dto.groupId === undefined ? question.groupId : dto.groupId;
+    const groupOrder =
+      groupId === null
+        ? null
+        : dto.groupOrder === undefined
+          ? question.groupOrder
+          : dto.groupOrder;
+    const groupChanged = String(groupId) !== String(question.groupId);
+    if (dto.groupId !== undefined || dto.groupOrder !== undefined)
+      await this.validateGroup(
+        manager,
+        question.unitId,
+        groupId,
+        groupOrder,
+        id,
+      );
+    let imageChanged = groupChanged;
     await this.questionRepository.update(
       id,
       {
         title: dto.title,
         explanation: dto.explanation,
         additionalText: dto.additionalText,
+        groupId,
+        groupOrder,
       },
       manager,
     );
+    if (groupChanged)
+      await this.removeEmptyGroup(manager, question.groupId, changes);
 
     switch (question.type) {
       case QuestionType.SHORT_ANSWER:
@@ -624,11 +812,16 @@ export class AdminQuestionService {
         break;
       case QuestionType.MULTIPLE_CHOICE:
       case QuestionType.MULTIPLE_CHOICE_INPUT:
-        await this.updateQuestionByMultipleChoiceAnswer(
-          id,
-          dto.answersForMultipleChoice || [],
-          manager,
-        );
+        if (dto.answersForMultipleChoice !== undefined) {
+          const choicesChanged =
+            await this.updateQuestionByMultipleChoiceAnswer(
+              id,
+              dto.answersForMultipleChoice,
+              manager,
+              changes,
+            );
+          imageChanged ||= choicesChanged;
+        }
         break;
       case QuestionType.MULTIPLE_SHORT_ANSWER:
         await this.updateQuestionByMultipleShortAnswer(
@@ -647,6 +840,11 @@ export class AdminQuestionService {
       default:
         break;
     }
+    await upsertQuestionSearchIndex(
+      manager,
+      id,
+      imageChanged ? null : undefined,
+    );
   }
 
   async getById(id: number) {
@@ -668,11 +866,36 @@ export class AdminQuestionService {
       ),
     );
 
+    const group = question.group;
+    const source = {
+      groupOrder: question.groupOrder,
+      sourceImportJobId: question.sourceImportJobId,
+      sourceLabel: question.sourceLabel,
+      sourceNumber: question.sourceNumber,
+      group: group
+        ? {
+            id: group.id,
+            title: group.title,
+            passage: group.passage,
+            version: group.version,
+            photos: (group.photoMaps ?? []).map(
+              ({ id, key, originalName, orderIndex }) => ({
+                id,
+                key,
+                originalFileName: originalName,
+                orderIndex,
+              }),
+            ),
+          }
+        : null,
+    };
+
     switch (question.type) {
       case QuestionType.TRUE_FALSE:
         return plainToInstance(
           GetTrueFalseQuestionAdminDto,
           {
+            ...source,
             id: question.id,
             title: question.title,
             explanation: question.explanation,
@@ -688,10 +911,20 @@ export class AdminQuestionService {
           { excludeExtraneousValues: true },
         );
       case QuestionType.MULTIPLE_CHOICE:
-      case QuestionType.MULTIPLE_CHOICE_INPUT:
+      case QuestionType.MULTIPLE_CHOICE_INPUT: {
+        const photos = await this.photoMapRepository.findByAnswerIds(
+          answers.map((answer) => answer.id),
+        );
+        const photoByAnswer = new Map(
+          photos.map(({ answerId, id, key, originalName, orderIndex }) => [
+            String(answerId),
+            { id, key, orderIndex, originalFileName: originalName },
+          ]),
+        );
         return plainToInstance(
           GetMultipleChoiceQuestionAdminDto,
           {
+            ...source,
             id: question.id,
             title: question.title,
             explanation: question.explanation,
@@ -706,15 +939,18 @@ export class AdminQuestionService {
               id: answer.id,
               content: answer.content,
               isCorrect: answer.isCorrect,
+              image: photoByAnswer.get(String(answer.id)) ?? null,
             })),
             photos: photoDto,
           },
           { excludeExtraneousValues: true },
         );
+      }
       case QuestionType.MATCHING:
         return plainToInstance(
           GetMatchingQuestionAdminDto,
           {
+            ...source,
             id: question.id,
             title: question.title,
             explanation: question.explanation,
@@ -750,6 +986,7 @@ export class AdminQuestionService {
         return plainToInstance(
           GetShortAnswerQuestionAdminDto,
           {
+            ...source,
             id: question.id,
             title: question.title,
             explanation: question.explanation,
@@ -773,6 +1010,7 @@ export class AdminQuestionService {
         return plainToInstance(
           GetCompletionQuestionAdminDto,
           {
+            ...source,
             id: question.id,
             title: question.title,
             explanation: question.explanation,
@@ -790,6 +1028,7 @@ export class AdminQuestionService {
         return plainToInstance(
           GetMultipleShortAnswerQuestionAdminDto,
           {
+            ...source,
             id: question.id,
             title: question.title,
             explanation: question.explanation,
@@ -813,6 +1052,7 @@ export class AdminQuestionService {
         return plainToInstance(
           GetInterviewQuestionAdminDto,
           {
+            ...source,
             id: question.id,
             title: question.title,
             explanation: question.explanation,
@@ -852,11 +1092,12 @@ export class AdminQuestionService {
     entityManager: EntityManager,
   ) {
     const answers: Answer[] = [];
-    for (const answerDto of dto.answersForMultipleChoice) {
+    for (const [index, answerDto] of dto.answersForMultipleChoice.entries()) {
       const answer = await this.answerRepository.create(
         {
           content: answerDto.content,
           isCorrect: answerDto.isCorrect,
+          orderIndex: index + 1,
           questionId: question.id,
         },
         entityManager,

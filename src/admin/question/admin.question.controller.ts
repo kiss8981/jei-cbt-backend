@@ -18,10 +18,7 @@ import { CreateQuestionAdminDto } from 'src/dtos/admin/question/create-question.
 import { GetQuestionListQueryAdminDto } from 'src/dtos/admin/question/get-question-list-query.admin.dto';
 import { AdminQuestionService } from './admin.question.service';
 import { UpdateQuestionAdminDto } from 'src/dtos/admin/question/update-question.admin.dto';
-import {
-  UpdatePhotoMappingAdminDto,
-  UpdatePhotoMappingsAdminDto,
-} from 'src/dtos/admin/upload/update-photo-mapping.admin.dto';
+import { UpdatePhotoMappingsAdminDto } from 'src/dtos/admin/upload/update-photo-mapping.admin.dto';
 import { AdminUploadService } from '../upload/admin.upload.service';
 import { PhotoMappingTypeEnum } from 'src/common/constants/photo-mapping-type.enum';
 import { FileInterceptor } from '@nestjs/platform-express';
@@ -42,6 +39,8 @@ export class AdminQuestionController {
 
   @Get()
   async getQuestions(@Query() query: GetQuestionListQueryAdminDto) {
+    if (query.view === 'rows')
+      return this.adminQuestionService.getRows(query.page, query.limit, query);
     return this.adminQuestionService.getAll(query.page, query.limit, query);
   }
 

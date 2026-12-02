@@ -1,4 +1,10 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
+import { InjectEntityManager } from '@nestjs/typeorm';
+import { EntityManager, IsNull } from 'typeorm';
+import { PhotoMap } from 'src/entities/photo-map.entity';
+import { Question } from 'src/entities/question.entity';
+import { Unit } from 'src/entities/unit.entity';
+import { upsertQuestionSearchIndex } from '../question-import/similarity/question-search-index.service';
 import * as path from 'path';
 import * as mime from 'mime-types';
 import { randomUUID } from 'crypto';
@@ -20,6 +26,16 @@ import {
   NoticeAssetKind,
   NoticeAssetStatus,
 } from 'src/common/constants/notice-asset.enum';
+
+type PhotoTarget =
+  | { questionId: number }
+  | { answerId: number }
+  | { questionGroupId: number };
+
+export interface PhotoChanges {
+  copied: string[];
+  obsolete: string[];
+}
 
 const MAX_FILE_SIZE = 50 * 1024 * 1024;
 const MAX_FILES_PER_REQUEST = 10;
@@ -68,10 +84,13 @@ const NOTICE_MIME_BY_EXTENSION: Record<string, string[]> = {
 
 @Injectable()
 export class AdminUploadService {
+  private readonly logger = new Logger(AdminUploadService.name);
+
   constructor(
     private readonly awsS3ApiAdapter: AwsS3ApiAdapter,
     private readonly photoMapRepository: PhotoMapRepository,
     private readonly noticeAssetRepository: NoticeAssetRepository,
+    @InjectEntityManager() private readonly manager?: EntityManager,
   ) {}
 
   async getPresignedUrls(
@@ -171,24 +190,119 @@ export class AdminUploadService {
     mappingItemId: number,
     photos: UpdatePhotoMappingAdminDto[],
   ) {
-    const mappingKeyPrefix = `${mappingType.toLowerCase()}/${mappingItemId}/`;
+    if (mappingType !== PhotoMappingTypeEnum.QUESTION)
+      throw new CustomHttpException(ErrorCodes.VALIDATION_FAILED);
+
+    const changes: PhotoChanges = { copied: [], obsolete: [] };
+    try {
+      await this.manager.transaction(async (manager) => {
+        const question = await manager.findOneBy(Question, {
+          id: mappingItemId,
+        });
+        if (!question)
+          throw new CustomHttpException(ErrorCodes.QUESTION_NOT_FOUND);
+        await manager.findOneOrFail(Unit, {
+          where: { id: question.unitId },
+          lock: { mode: 'pessimistic_write' },
+        });
+        const current = await manager.findOne(Question, {
+          where: { id: mappingItemId },
+          lock: { mode: 'pessimistic_write' },
+        });
+        if (!current)
+          throw new CustomHttpException(ErrorCodes.QUESTION_NOT_FOUND);
+        await this.applyPhotoMappings(
+          manager,
+          { questionId: mappingItemId },
+          photos,
+          changes,
+        );
+        await upsertQuestionSearchIndex(manager, mappingItemId, null);
+      });
+    } catch (error) {
+      await this.cleanPhotoObjects(changes.copied);
+      throw error;
+    }
+    await this.cleanPhotoObjects(changes.obsolete);
+  }
+
+  async applyPhotoMappings(
+    manager: EntityManager,
+    target: PhotoTarget,
+    photos: UpdatePhotoMappingAdminDto[],
+    changes: PhotoChanges,
+  ) {
+    const prefix =
+      'questionId' in target
+        ? `question/${target.questionId}`
+        : 'answerId' in target
+          ? `question/answer/${target.answerId}`
+          : `question/group/${target.questionGroupId}`;
+    if (new Set(photos.map((photo) => photo.key)).size !== photos.length)
+      throw new CustomHttpException(ErrorCodes.VALIDATION_FAILED);
+
     for (const photo of photos) {
-      if (photo.key.startsWith('tmp/')) {
-        const newKey = mappingKeyPrefix + photo.key.replace('tmp/', '');
+      if (photo.key.startsWith('tmp/') && !photo.delete) {
+        const pending = await manager.findOne(PhotoMap, {
+          where: {
+            key: photo.key,
+            questionId: IsNull(),
+            answerId: IsNull(),
+            questionGroupId: IsNull(),
+          },
+          lock: { mode: 'pessimistic_write' },
+        });
+        if (!pending || !(await this.awsS3ApiAdapter.objectExists(photo.key)))
+          throw new CustomHttpException(ErrorCodes.S3_FILE_GET_ERROR);
+        const newKey = `${prefix}/${randomUUID()}${path.extname(pending.key)}`;
         await this.awsS3ApiAdapter.copyObject(photo.key, newKey);
-        await this.photoMapRepository.updateByKey(photo.key, {
+        changes.copied.push(newKey);
+        await manager.update(PhotoMap, pending.id, {
+          ...target,
           key: newKey,
           orderIndex: photo.orderIndex,
-          questionId: mappingItemId,
         });
-        await this.awsS3ApiAdapter.deleteObject(photo.key);
-      } else if (photo.delete) {
-        await this.awsS3ApiAdapter.deleteObject(photo.key);
-        await this.photoMapRepository.deleteByKey(photo.key);
+        changes.obsolete.push(photo.key);
       } else {
-        await this.photoMapRepository.updateByKey(photo.key, {
-          orderIndex: photo.orderIndex,
+        const current = await manager.findOneBy(PhotoMap, {
+          ...target,
+          key: photo.key,
         });
+        if (!current)
+          throw new CustomHttpException(ErrorCodes.S3_FILE_GET_ERROR);
+        if (photo.delete) {
+          await manager.softDelete(PhotoMap, current.id);
+          changes.obsolete.push(current.key);
+        } else
+          await manager.update(PhotoMap, current.id, {
+            orderIndex: photo.orderIndex,
+          });
+      }
+    }
+  }
+
+  async removeMappings(
+    manager: EntityManager,
+    target: PhotoTarget,
+    changes: PhotoChanges,
+  ) {
+    const photos = await manager.findBy(PhotoMap, target);
+    if (!photos.length) return;
+    await manager.softDelete(
+      PhotoMap,
+      photos.map((photo) => photo.id),
+    );
+    changes.obsolete.push(...photos.map((photo) => photo.key));
+  }
+
+  async cleanPhotoObjects(keys: string[]) {
+    for (const key of keys) {
+      try {
+        await this.awsS3ApiAdapter.deleteObject(key);
+      } catch {
+        this.logger.warn(
+          '연결이 해제된 문제 사진을 저장소에서 정리하지 못했습니다.',
+        );
       }
     }
   }

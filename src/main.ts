@@ -13,6 +13,9 @@ async function bootstrap() {
   morgan.token('timestamp', () => new Date().toISOString());
   app.use(morgan(':timestamp - :method :url :status - :response-time ms'));
 
-  await app.listen(3000);
+  // 한 서버에 환경을 여러 개 띄울 수 있게 포트와 바인딩 주소를 환경변수로 받는다.
+  const port = Number(process.env.PORT) || 3000;
+  if (process.env.HOST) await app.listen(port, process.env.HOST);
+  else await app.listen(port);
 }
 bootstrap();

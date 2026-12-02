@@ -42,6 +42,14 @@ export class GetQuestionAppDto {
 
   @Expose()
   photos: GetQuestionPhotoAppDto[];
+
+  @Expose()
+  group: {
+    id: number;
+    title: string | null;
+    passage: string | null;
+    photos: GetQuestionPhotoAppDto[];
+  } | null;
 }
 
 export class GetTrueFalseQuestionAppDto extends GetQuestionAppDto {
@@ -66,7 +74,11 @@ export class GetMultipleChoiceQuestionAppDto extends GetQuestionAppDto {
   isMultipleAnswer: boolean;
 
   @Expose()
-  choices: { id: number; option: string }[];
+  choices: {
+    id: number;
+    option: string;
+    image: GetQuestionPhotoAppDto | null;
+  }[];
 }
 
 export class GetMatchingQuestionAppDto extends GetQuestionAppDto {
