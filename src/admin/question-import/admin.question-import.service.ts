@@ -1,6 +1,6 @@
 import { Injectable, Optional } from '@nestjs/common';
 import { InjectEntityManager } from '@nestjs/typeorm';
-import { EntityManager, In } from 'typeorm';
+import { EntityManager, In, IsNull } from 'typeorm';
 import { extname, basename } from 'path';
 import { QuestionImportChunk } from 'src/entities/question-import-chunk.entity';
 import { QuestionImportGroup } from 'src/entities/question-import-group.entity';
@@ -214,6 +214,7 @@ export class AdminQuestionImportService {
       QuestionImportJob,
       {
         where: {
+          historyHiddenAt: IsNull(),
           ...(query.mine === 'true' ? { adminId } : {}),
           ...(query.status ? { status: query.status } : {}),
         },
@@ -330,6 +331,21 @@ export class AdminQuestionImportService {
       throw new CustomHttpException(ErrorCodes.IMPORT_INVALID_STATE);
     if (action === 'cancel') this.runner?.cancel(id);
     return this.detail(id);
+  }
+
+  async hideHistory(id: number) {
+    await this.manager.transaction(async (manager) => {
+      const job = await this.getJob(id, manager, true);
+      if (job.historyHiddenAt) return;
+      if (
+        ['QUEUED', 'WAITING_AI', ...runningImportStatuses].includes(job.status)
+      )
+        throw new CustomHttpException(ErrorCodes.IMPORT_INVALID_STATE);
+      await manager.update(QuestionImportJob, id, {
+        historyHiddenAt: new Date(),
+      });
+    });
+    return {};
   }
 
   async delete(id: number) {

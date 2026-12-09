@@ -6,6 +6,7 @@ CREATE TABLE `question_import_job` (
   `id` BIGINT NOT NULL AUTO_INCREMENT,
   `createdAt` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   `deletedAt` DATETIME(6) NULL,
+  `historyHiddenAt` DATETIME(6) NULL,
   `adminId` BIGINT NOT NULL,
   `originalName` VARCHAR(255) NOT NULL,
   `fileType` ENUM('HWPX', 'PDF') NOT NULL,
