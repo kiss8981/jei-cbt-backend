@@ -35,12 +35,29 @@ export class QuestionSessionMapRepository {
     });
   }
 
+  async getAnswerSheetItems(sessionId: number) {
+    const rows = await this.questionSessionMapRepository
+      .createQueryBuilder('qsm')
+      .innerJoin('qsm.question', 'question', 'question.deletedAt IS NULL')
+      .select('CAST(qsm.id AS CHAR)', 'questionMapId')
+      .addSelect('qsm.answeredAt IS NOT NULL', 'answered')
+      .where('qsm.questionSessionId = :sessionId', { sessionId })
+      .orderBy('qsm.id', 'ASC')
+      .getRawMany<{ questionMapId: string; answered: number | string }>();
+
+    return rows.map(({ questionMapId, answered }) => ({
+      questionMapId,
+      answered: Number(answered) === 1,
+    }));
+  }
+
   async getNextQuestionBySessionId(
     sessionId: number,
     currentQuestionMapId?: number,
   ) {
     const baseQuery = this.questionSessionMapRepository
       .createQueryBuilder('qsm')
+      .addSelect('qsm.draftAnswer')
       .innerJoinAndSelect(
         'qsm.question',
         'question',

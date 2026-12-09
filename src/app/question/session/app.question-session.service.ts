@@ -1,4 +1,5 @@
 import { shuffleKeepingGroups } from './group-order.util';
+import { AppQuestionCheckpointService, newMockCheckpoint } from './checkpoint/app.question-checkpoint.service';
 import { Injectable } from '@nestjs/common';
 import { InjectEntityManager } from '@nestjs/typeorm';
 import { plainToInstance } from 'class-transformer';
@@ -52,7 +53,25 @@ export class AppQuestionSessionService {
     private readonly appQuestionSharedService: AppQuestionSharedService,
     @InjectEntityManager()
     private readonly entityManager: EntityManager,
+    private readonly checkpoints: AppQuestionCheckpointService = new AppQuestionCheckpointService(entityManager, appQuestionService),
   ) {}
+
+  async getAnswerSheet(userId: number, sessionId: number) {
+    const session = await this.questionSessionRepository.findOneById(sessionId);
+    if (
+      !session ||
+      String(session.userId) !== String(userId) ||
+      session.type !== SessionType.MOCK
+    ) {
+      throw new CustomHttpException(ErrorCodes.QUESTION_SESSION_NOT_FOUND);
+    }
+
+    return {
+      items: await this.questionSessionMapRepository.getAnswerSheetItems(
+        session.id,
+      ),
+    };
+  }
 
   async getSessionResult(
     userId: number,
@@ -122,110 +141,23 @@ export class AppQuestionSessionService {
     sessionId: number,
     currentQuestionMapId?: number,
   ) {
-    const session = await this.questionSessionRepository.findOneById(sessionId);
+    const session = await this.questionSessionRepository.findForNavigation(sessionId, userId);
+    if (!session) throw new CustomHttpException(ErrorCodes.QUESTION_SESSION_NOT_FOUND);
+    if (session.checkpoint && session.checkpoint.phase !== 'running')
+      throw new CustomHttpException(ErrorCodes.QUESTION_SESSION_CONFLICT);
 
-    if (!session || session.userId != userId) {
-      throw new CustomHttpException(ErrorCodes.QUESTION_SESSION_NOT_FOUND);
+    if (session.type === SessionType.ALL) {
+      return this.checkpoints.nextAll(userId, String(session.id), currentQuestionMapId);
     }
-
-    if (session.type === SessionType.UNIT) {
-      const { nextQuestion, hasMore, nextQuestionCount, totalQuestionCount } =
-        await this.questionSessionMapRepository.getNextQuestionBySessionId(
-          session.id,
-          currentQuestionMapId,
-        );
-
-      if (!nextQuestion) {
-        throw new CustomHttpException(ErrorCodes.QUESTION_NEXT_NOT_FOUND);
-      }
-
-      const questionResponse = await this.appQuestionService.getQuestionById(
-        nextQuestion.questionId,
-      );
-
-      return plainToInstance(GetQuestionWithStepAppDto, {
-        isLastQuestion: !hasMore,
-        previousQuestionCount: totalQuestionCount - nextQuestionCount - 1,
-        nextQuestionCount: hasMore ? nextQuestionCount : 0,
-        totalQuestionCount,
-        questionMapId: nextQuestion.id,
-        question: questionResponse,
-      });
-    } else if (session.type === SessionType.ALL) {
-      const excludeQuestionIds =
-        await this.questionSessionMapRepository.getQuestionIdsBySessionId(
-          session.id,
-        );
-      const totalQuestionCount = await this.questionRepository.countByUnitIds(
-        session.referenceIds,
-      );
-      const remainingQuestionCount =
-        totalQuestionCount - excludeQuestionIds.length;
-
-      if (remainingQuestionCount <= 0) {
-        throw new CustomHttpException(ErrorCodes.QUESTION_NEXT_NOT_FOUND);
-      }
-
-      const choiceQuestion =
-        await this.questionRepository.findRandomByUnitIdsAndExcludeQuestionIds(
-          session.referenceIds,
-          excludeQuestionIds,
-        );
-
-      if (!choiceQuestion) {
-        throw new CustomHttpException(ErrorCodes.QUESTION_NEXT_NOT_FOUND);
-      }
-
-      const mapId = await this.questionSessionMapRepository.create({
-        questionSessionId: session.id,
-        questionId: choiceQuestion.id,
-        userId,
-      });
-
-      const questionResponse = await this.appQuestionService.getQuestionById(
-        choiceQuestion.id,
-      );
-
-      return plainToInstance(GetQuestionWithStepAppDto, {
-        isLastQuestion: remainingQuestionCount === 1,
-        questionMapId: mapId.id,
-        question: questionResponse,
-        previousQuestionCount: excludeQuestionIds.length,
-        nextQuestionCount: remainingQuestionCount - 1,
-        totalQuestionCount,
-        userAnswer: null,
-      });
-    } else if (session.type === SessionType.MOCK) {
-      const { nextQuestion, hasMore, nextQuestionCount, totalQuestionCount } =
-        await this.questionSessionMapRepository.getNextQuestionBySessionId(
-          session.id,
-          currentQuestionMapId,
-        );
-
-      if (!nextQuestion) {
-        throw new CustomHttpException(ErrorCodes.QUESTION_NEXT_NOT_FOUND);
-      }
-
-      const question = await this.questionRepository.findById(
-        nextQuestion.questionId,
-      );
-
-      const questionResponse = await this.appQuestionService.getQuestionById(
-        nextQuestion.questionId,
-      );
-
-      return plainToInstance(GetQuestionWithStepAppDto, {
-        isLastQuestion: !hasMore,
-        previousQuestionCount: totalQuestionCount - nextQuestionCount - 1,
-        nextQuestionCount: hasMore ? nextQuestionCount : 0,
-        totalQuestionCount,
-        questionMapId: nextQuestion.id,
-        question: questionResponse,
-        userAnswer:
-          nextQuestion?.userAnswer?.[userAnswerKeyMapping[question.type]] ||
-          null,
-      });
-    }
+    const { nextQuestion, hasMore, nextQuestionCount, totalQuestionCount } =
+      await this.questionSessionMapRepository.getNextQuestionBySessionId(session.id, currentQuestionMapId);
+    if (!nextQuestion) throw new CustomHttpException(ErrorCodes.QUESTION_NEXT_NOT_FOUND);
+    const question = await this.appQuestionService.getQuestionById(nextQuestion.questionId, nextQuestion.id);
+    return plainToInstance(GetQuestionWithStepAppDto, {
+      isLastQuestion: !hasMore, previousQuestionCount: totalQuestionCount - nextQuestionCount - 1,
+      nextQuestionCount, totalQuestionCount, questionMapId: nextQuestion.id, question,
+      userAnswer: (nextQuestion.draftAnswer ?? nextQuestion.userAnswer)?.[userAnswerKeyMapping[question.type]] ?? null,
+    });
   }
 
   async getPreviousQuestion(
@@ -233,167 +165,45 @@ export class AppQuestionSessionService {
     sessionId: number,
     currentQuestionMapId: number,
   ) {
-    const session = await this.questionSessionRepository.findOneById(sessionId);
+    const session = await this.questionSessionRepository.findForNavigation(sessionId, userId);
+    if (!session) throw new CustomHttpException(ErrorCodes.QUESTION_SESSION_NOT_FOUND);
+    if (session.checkpoint && session.checkpoint.phase !== 'running')
+      throw new CustomHttpException(ErrorCodes.QUESTION_SESSION_CONFLICT);
 
-    if (!session || session.userId != userId) {
-      throw new CustomHttpException(ErrorCodes.QUESTION_SESSION_NOT_FOUND);
-    }
-
-    if (session.type == SessionType.UNIT) {
-      const { previousQuestion, previousQuestionCount, totalQuestionCount } =
-        await this.questionSessionMapRepository.getPreviousQuestionBySessionId(
-          session.id,
-          currentQuestionMapId,
-        );
-      if (!previousQuestion) {
-        throw new CustomHttpException(ErrorCodes.QUESTION_NOT_FOUND);
-      }
-      const question = await this.questionRepository.findById(
-        previousQuestion.questionId,
-      );
-
-      const questionResponse = await this.appQuestionService.getQuestionById(
-        previousQuestion.questionId,
-      );
-
-      return plainToInstance(GetQuestionWithStepAppDto, {
-        isLastQuestion: false,
-        questionMapId: previousQuestion.id,
-        question: questionResponse,
-        previousQuestionCount: previousQuestionCount,
-        nextQuestionCount: totalQuestionCount - previousQuestionCount - 1,
-      });
-    } else if (session.type == SessionType.ALL) {
-      const { previousQuestion, previousQuestionCount, totalQuestionCount } =
-        await this.questionSessionMapRepository.getPreviousQuestionBySessionId(
-          session.id,
-          currentQuestionMapId,
-        );
-
-      if (!previousQuestion) {
-        throw new CustomHttpException(ErrorCodes.QUESTION_NOT_FOUND);
-      }
-
-      const question = await this.questionRepository.findById(
-        previousQuestion.questionId,
-      );
-
-      const questionResponse = await this.appQuestionService.getQuestionById(
-        previousQuestion.questionId,
-      );
-
-      return plainToInstance(GetQuestionWithStepAppDto, {
-        isLastQuestion: false,
-        questionMapId: previousQuestion.id,
-        question: questionResponse,
-        previousQuestionCount: previousQuestionCount,
-        nextQuestionCount: totalQuestionCount - previousQuestionCount - 1,
-      });
-    } else if (session.type == SessionType.MOCK) {
-      const { previousQuestion, previousQuestionCount, totalQuestionCount } =
-        await this.questionSessionMapRepository.getPreviousQuestionBySessionId(
-          session.id,
-          currentQuestionMapId,
-        );
-      if (!previousQuestion) {
-        throw new CustomHttpException(ErrorCodes.QUESTION_NOT_FOUND);
-      }
-      const question = await this.questionRepository.findById(
-        previousQuestion.questionId,
-      );
-
-      const questionResponse = await this.appQuestionService.getQuestionById(
-        previousQuestion.questionId,
-      );
-
-      return plainToInstance(GetQuestionWithStepAppDto, {
-        isLastQuestion: false,
-        questionMapId: previousQuestion.id,
-        question: questionResponse,
-        previousQuestionCount: previousQuestionCount,
-        nextQuestionCount: totalQuestionCount - previousQuestionCount - 1,
-        userAnswer:
-          previousQuestion?.userAnswer?.[userAnswerKeyMapping[question.type]],
-      });
-    }
+    const { previousQuestion } = await this.questionSessionMapRepository.getPreviousQuestionBySessionId(
+      session.id, currentQuestionMapId);
+    if (!previousQuestion) throw new CustomHttpException(ErrorCodes.QUESTION_NOT_FOUND);
+    return this.checkpoints.question(userId, String(session.id), String(previousQuestion.id));
   }
 
   async getCurrentQuestion(userId: number, sessionId: number) {
-    const session = await this.questionSessionRepository.findOneById(sessionId);
-
-    if (!session || session.userId != userId) {
-      throw new CustomHttpException(ErrorCodes.QUESTION_SESSION_NOT_FOUND);
-    }
-
-    const currentQuestionMap =
-      await this.questionSessionMapRepository.getLastOpenedQuestionBySessionId(
-        session.id,
-      );
-
-    if (!currentQuestionMap) {
-      return this.getNextQuestion(userId, sessionId);
-    }
-
-    const question = await this.questionRepository.findById(
-      currentQuestionMap.questionId,
-    );
-    const questionResponse = await this.appQuestionService.getQuestionById(
-      currentQuestionMap.questionId,
-    );
-    const { previousQuestionCount, nextQuestionCount, totalQuestionCount } =
-      await this.questionSessionMapRepository.countPreviousAndNextBySessionId(
-        session.id,
-        currentQuestionMap.id,
-      );
-
-    switch (session.type) {
-      case SessionType.UNIT:
-        return plainToInstance(GetQuestionWithStepAppDto, {
-          isLastQuestion: nextQuestionCount === 0,
-          questionMapId: currentQuestionMap.id,
-          question: questionResponse,
-          previousQuestionCount,
-          nextQuestionCount,
-          totalQuestionCount,
-          userAnswer: null,
-        });
-      case SessionType.ALL:
-        return plainToInstance(GetQuestionWithStepAppDto, {
-          isLastQuestion: nextQuestionCount === 0,
-          questionMapId: currentQuestionMap.id,
-          question: questionResponse,
-          previousQuestionCount,
-          nextQuestionCount,
-          totalQuestionCount,
-          userAnswer: null,
-        });
-      case SessionType.MOCK:
-        return plainToInstance(GetQuestionWithStepAppDto, {
-          isLastQuestion: nextQuestionCount === 0,
-          questionMapId: currentQuestionMap.id,
-          question: questionResponse,
-          previousQuestionCount,
-          nextQuestionCount,
-          totalQuestionCount,
-          userAnswer:
-            currentQuestionMap?.userAnswer?.[
-              userAnswerKeyMapping[question.type]
-            ] || null,
-        });
-      default:
-        throw new CustomHttpException(ErrorCodes.QUESTION_SESSION_NOT_FOUND);
-    }
+    const session = await this.questionSessionRepository.findForNavigation(sessionId, userId);
+    if (!session) throw new CustomHttpException(ErrorCodes.QUESTION_SESSION_NOT_FOUND);
+    if (session.checkpoint && session.checkpoint.phase !== 'running')
+      throw new CustomHttpException(ErrorCodes.QUESTION_SESSION_CONFLICT);
+    const { currentQuestionMapId } = await this.checkpoints.read(userId, String(session.id));
+    return currentQuestionMapId
+      ? this.checkpoints.question(userId, String(session.id), currentQuestionMapId)
+      : this.getNextQuestion(userId, session.id);
   }
 
-  async getLatestSession(userId: number) {
+  async getLatestSession(userId: number, legacyResume = false) {
     const session =
       await this.questionSessionRepository.findLatestSessionByUserId(userId);
 
+    if (legacyResume && (!session || session.checkpoint)) return null;
     if (!session) {
       throw new CustomHttpException(ErrorCodes.QUESTION_SESSION_NOT_FOUND);
     }
 
-    return this.getSessionById(userId, session.id);
+    const details = await this.getSessionById(userId, session.id);
+    if (legacyResume) {
+      if ((await this.checkpoints.paused(userId)).length) return null;
+      const [score] = await this.questionSessionMapRepository.getScoresBySessionIds([session.id]);
+      const started = details.lastQuestionMapId || (session.type === SessionType.ALL && score?.totalQuestions);
+      if (!started || score?.answeredQuestions >= details.totalQuestions) return null;
+    }
+    return details;
   }
 
   async getSessionById(userId: number, sessionId: number) {
@@ -512,6 +322,7 @@ export class AppQuestionSessionService {
         const session = await this.questionSessionRepository.create(
           {
             type: SessionType.MOCK,
+            checkpoint: createQuestionSessionByMockDto.timedStart ? newMockCheckpoint() : null,
             referenceIds: createQuestionSessionByMockDto.unitIds,
             userId,
           },

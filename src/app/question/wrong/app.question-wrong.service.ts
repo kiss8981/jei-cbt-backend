@@ -166,22 +166,22 @@ export class AppQuestionWrongService {
     });
   }
 
-  async addWrongQuestion(userId: number, questionId: number) {
+  async addWrongQuestion(userId: number, questionId: number, repository = this.questionWrongRepository) {
     const existing =
-      await this.questionWrongRepository.findByUserIdAndQuestionId(
+      await repository.findByUserIdAndQuestionId(
         userId,
         questionId,
       );
 
     if (existing) {
-      return this.questionWrongRepository.updateById(existing.id, {
+      return repository.updateById(existing.id, {
         wrongCount: existing.wrongCount + 1,
         lastWrongAt: new Date(),
         isReviewed: false,
       });
     }
 
-    return this.questionWrongRepository.create({
+    return repository.create({
       userId,
       questionId,
       wrongCount: 1,
