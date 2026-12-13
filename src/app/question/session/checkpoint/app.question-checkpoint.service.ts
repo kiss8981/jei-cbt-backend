@@ -41,6 +41,19 @@ function conflict(): never {
   throw new CustomHttpException(ErrorCodes.QUESTION_SESSION_CONFLICT);
 }
 
+function validSavedAt(value: unknown): string | null {
+  if (
+    typeof value !== 'string' ||
+    !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)
+  ) {
+    return null;
+  }
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) && new Date(ms).toISOString() === value
+    ? value
+    : null;
+}
+
 @Injectable()
 export class AppQuestionCheckpointService {
   constructor(
@@ -49,17 +62,24 @@ export class AppQuestionCheckpointService {
   ) {}
 
   async paused(userId: number) {
+    const savedAt = "JSON_UNQUOTE(JSON_EXTRACT(s.checkpoint, '$.savedAt'))";
     const rows = await this.manager
       .createQueryBuilder(QuestionSession, 's')
-      .select(['s.id', 's.type'])
+      .select('CAST(s.id AS CHAR)', 'id')
+      .addSelect('s.type', 'type')
+      .addSelect(savedAt, 'savedAt')
       .where('s.userId = :userId', { userId: checkpointId(userId) })
       .andWhere(
         "JSON_UNQUOTE(JSON_EXTRACT(s.checkpoint, '$.phase')) = 'paused'",
       )
-      .orderBy("JSON_UNQUOTE(JSON_EXTRACT(s.checkpoint, '$.savedAt'))", 'DESC')
+      .orderBy(savedAt, 'DESC')
       .addOrderBy('s.id', 'DESC')
-      .getMany();
-    return rows.map((row) => ({ id: String(row.id), type: row.type }));
+      .getRawMany<{ id: string; type: SessionType; savedAt: unknown }>();
+    return rows.map((row) => ({
+      id: row.id,
+      type: row.type,
+      savedAt: validSavedAt(row.savedAt),
+    }));
   }
 
   private session(

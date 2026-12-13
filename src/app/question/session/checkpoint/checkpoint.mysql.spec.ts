@@ -124,6 +124,15 @@ const port = Number(process.env.CHECKPOINT_TEST_PORT);
       if (db?.isInitialized) await db.destroy();
     });
 
+    async function storedCheckpoint(id: string) {
+      const session = await db.manager
+        .createQueryBuilder(QuestionSession, 's')
+        .addSelect('s.checkpoint')
+        .where('s.id = :id', { id })
+        .getOneOrFail();
+      return session.checkpoint;
+    }
+
     it('exposes only the authenticated user’s paused attempts through the normal HTTP guard', async () => {
       const [cursor] = await fixture(12, SessionType.UNIT, false);
       const path = '/questions/sessions/12/checkpoint';
@@ -143,12 +152,101 @@ const port = Number(process.env.CHECKPOINT_TEST_PORT);
         data: { phase: 'paused', revision: 1 },
       });
       const list = '/questions/sessions/checkpoints/paused';
-      expect(
-        (await client.get(list).set('Authorization', token(1))).body.data,
-      ).toContainEqual({ id: '12', type: 'UNIT' });
+      expect((await client.get(list)).body.code).toBe(4001);
+      const { savedAt } = await storedCheckpoint('12');
+      expect(savedAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+      const own = await client.get(list).set('Authorization', token(1));
+      expect(own.headers['cache-control']).toBe('private, no-store');
+      expect(own.body).toMatchObject({ code: 200 });
+      expect(own.body.data).toContainEqual({ id: '12', type: 'UNIT', savedAt });
       const other = await client.get(list).set('Authorization', token(2));
       expect(other.body.data).toEqual([]);
       expect(other.headers['cache-control']).toBe('private, no-store');
+    });
+
+    it('preserves the existing paused list ID order and validates each saved timestamp', async () => {
+      const recent = '2026-12-13T02:03:04.567Z';
+      const older = '2026-12-12T15:05:00.123Z';
+      const cases = [
+        ['9007199254740993', SessionType.MOCK, recent, recent],
+        ['100', SessionType.ALL, older, older],
+        ['99', SessionType.UNIT, older, older],
+        ['101', SessionType.MOCK, undefined, null],
+        ['98', SessionType.UNIT, undefined, null],
+        ['102', SessionType.ALL, null, null],
+        ['103', SessionType.MOCK, 'null', null],
+        ['104', SessionType.UNIT, 17, null],
+        ['105', SessionType.ALL, { savedAt: older }, null],
+        ['106', SessionType.MOCK, '2026-02-30T15:05:00.123Z', null],
+        ['107', SessionType.UNIT, '2026-12-13T00:05:00.123+09:00', null],
+      ] as const;
+      const insert = (
+        id: string,
+        type: SessionType,
+        checkpoint: Record<string, unknown> | null,
+        deletedAt: string | null = null,
+      ) =>
+        db.query(
+          'INSERT INTO question_session (id, userId, type, checkpoint, deletedAt) VALUES (?, 2, ?, ?, ?)',
+          [
+            id,
+            type,
+            checkpoint == null ? null : JSON.stringify(checkpoint),
+            deletedAt,
+          ],
+        );
+      for (const [id, type, savedAt] of cases) {
+        await insert(id, type, { phase: 'paused', savedAt });
+      }
+      await insert(
+        '108',
+        SessionType.MOCK,
+        { phase: 'paused', savedAt: recent },
+        '2026-12-13 00:00:00',
+      );
+      await insert('109', SessionType.MOCK, null);
+      await insert('110', SessionType.MOCK, {
+        phase: 'ready',
+        savedAt: recent,
+      });
+      await insert('111', SessionType.MOCK, {
+        phase: 'running',
+        savedAt: recent,
+      });
+      await insert('112', SessionType.MOCK, {
+        phase: 'finished',
+        savedAt: recent,
+      });
+
+      const previous = await db.manager
+        .createQueryBuilder(QuestionSession, 's')
+        .select(['s.id', 's.type'])
+        .where('s.userId = :userId', { userId: '2' })
+        .andWhere(
+          "JSON_UNQUOTE(JSON_EXTRACT(s.checkpoint, '$.phase')) = 'paused'",
+        )
+        .orderBy(
+          "JSON_UNQUOTE(JSON_EXTRACT(s.checkpoint, '$.savedAt'))",
+          'DESC',
+        )
+        .addOrderBy('s.id', 'DESC')
+        .getMany();
+      const actual = await service.paused(2);
+      expect(actual.map(({ id }) => id)).toEqual(
+        previous.map(({ id }) => String(id)),
+      );
+      expect(actual).toHaveLength(cases.length);
+      for (const [id, type, , savedAt] of cases) {
+        expect(actual).toContainEqual({ id, type, savedAt });
+      }
+      expect(
+        actual.filter(({ savedAt }) => savedAt !== null).map(({ id }) => id),
+      ).toEqual(['9007199254740993', '100', '99']);
+      expect(
+        actual
+          .filter(({ id }) => id === '101' || id === '98')
+          .map(({ id }) => id),
+      ).toEqual(['101', '98']);
     });
 
     async function fixture(
@@ -202,6 +300,12 @@ const port = Number(process.env.CHECKPOINT_TEST_PORT);
         service.pause(1, '1', input),
       ]);
       expect(pauses[0]).toEqual(pauses[1]);
+      const pausedCheckpoint = await storedCheckpoint('1');
+      expect(await service.paused(1)).toContainEqual({
+        id: '1',
+        type: 'MOCK',
+        savedAt: pausedCheckpoint.savedAt,
+      });
       const paused = await service.read(1, '1');
       expect(paused).toMatchObject({
         revision: 2,
@@ -239,8 +343,16 @@ const port = Number(process.env.CHECKPOINT_TEST_PORT);
         'UPDATE question_session_segment SET startedAt=startedAt - INTERVAL 1 DAY, endedAt=endedAt - INTERVAL 1 DAY WHERE sessionId=1',
       );
       expect((await service.read(1, '1')).remainingMs).toBe(paused.remainingMs);
+      expect(await service.pause(1, '1', input)).toEqual(pauses[0]);
+      expect(await storedCheckpoint('1')).toEqual(pausedCheckpoint);
+      expect(
+        (await service.paused(1)).find(({ id }) => id === '1')?.savedAt,
+      ).toBe(pausedCheckpoint.savedAt);
       await service.transition(1, '1', 'resume', { revision: 2 });
       await expect(service.pause(1, '1', input)).rejects.toThrow();
+      expect((await service.paused(1)).some(({ id }) => id === '1')).toBe(
+        false,
+      );
       await expect(start(1, 3, 100)).rejects.toThrow();
       const finished = await service.transition(1, '1', 'finish', {
         revision: 3,
@@ -262,6 +374,47 @@ const port = Number(process.env.CHECKPOINT_TEST_PORT);
       ]);
     });
 
+    it('lists the winning save during a conflict and the next save after resuming', async () => {
+      const id = '14';
+      const [first, second] = await fixture(Number(id));
+      await start(Number(id));
+      const input = { revision: 1, currentQuestionMapId: first, drafts: [] };
+      const attempts = await Promise.allSettled([
+        service.pause(1, id, input),
+        service.pause(1, id, { ...input, currentQuestionMapId: second }),
+      ]);
+      expect(attempts.filter(({ status }) => status === 'rejected')).toEqual([
+        expect.objectContaining({
+          reason: expect.objectContaining({
+            response: expect.objectContaining({ code: 4303 }),
+          }),
+        }),
+      ]);
+      const listed = async () =>
+        (await service.paused(1)).find((row) => row.id === id);
+      const firstSave = await storedCheckpoint(id);
+      expect(firstSave.revision).toBe(2);
+      expect(await listed()).toEqual({
+        id,
+        type: 'MOCK',
+        savedAt: firstSave.savedAt,
+      });
+
+      await service.transition(1, id, 'resume', { revision: 2 });
+      const running = await storedCheckpoint(id);
+      await service.poll(1, id, { revision: 3 });
+      expect(await storedCheckpoint(id)).toEqual(running);
+      expect(await listed()).toBeUndefined();
+      await service.pause(1, id, { ...input, revision: 3 });
+      const secondSave = await storedCheckpoint(id);
+      expect(secondSave.revision).toBe(4);
+      expect(await listed()).toEqual({
+        id,
+        type: 'MOCK',
+        savedAt: secondSave.savedAt,
+      });
+    });
+
     it('rejects foreign sessions/maps, mismatched answer types or option IDs, rolling back prior draft writes', async () => {
       const [a, b, c] = await fixture(2);
       const [other] = await fixture(3, SessionType.UNIT, false, 2);
@@ -271,6 +424,7 @@ const port = Number(process.env.CHECKPOINT_TEST_PORT);
         false,
       );
       await start(2);
+      const beforePausing = await storedCheckpoint('2');
       await expect(service.read(2, '2')).rejects.toThrow();
       await expect(
         service.pause(2, '2', {
@@ -316,6 +470,7 @@ const port = Number(process.env.CHECKPOINT_TEST_PORT);
           ],
         }),
       ).rejects.toThrow();
+      expect(await storedCheckpoint('2')).toEqual(beforePausing);
     });
 
     it('retains existing elapsed-only attempts and the issued order of ALL without drawing or opening any question', async () => {
