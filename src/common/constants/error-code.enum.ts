@@ -75,6 +75,7 @@ export const ErrorCodes = {
     code: 4302,
     message: '다음 문제가 존재하지 않습니다.',
   },
+  QUESTION_SESSION_CONFLICT: { code: 4303, message: '응시 상태가 바뀌었습니다. 현재 상태를 다시 확인해 주세요.' },
   NOTICE_NOT_FOUND: {
     code: 4400,
     message: '존재하지 않는 게시글입니다.',

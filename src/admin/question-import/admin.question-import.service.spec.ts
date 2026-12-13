@@ -92,3 +92,51 @@ describe('import uploads', () => {
     );
   });
 });
+
+describe('import history', () => {
+  const update = jest.fn();
+  const findOne = jest.fn();
+  const manager = {
+    transaction: (work: (manager: unknown) => Promise<unknown>) =>
+      work({ findOne, update }),
+  } as unknown as EntityManager;
+  const service = new AdminQuestionImportService(
+    manager,
+    {} as AwsS3ApiAdapter,
+  );
+
+  beforeEach(() => jest.resetAllMocks());
+
+  it.each(['QUEUED', 'EXTRACTING', 'ANALYZING', 'MATCHING', 'WAITING_AI'])(
+    'keeps a visible %s job on the list',
+    async (status) => {
+      findOne.mockResolvedValue({ status, historyHiddenAt: null });
+      await expect(service.hideHistory(1)).rejects.toThrow('현재 상태');
+      expect(update).not.toHaveBeenCalled();
+    },
+  );
+
+  it('accepts a repeat even when a hidden job has since restarted', async () => {
+    findOne.mockResolvedValue({
+      status: 'QUEUED',
+      historyHiddenAt: new Date(),
+    });
+    await expect(service.hideHistory(1)).resolves.toEqual({});
+    expect(update).not.toHaveBeenCalled();
+  });
+
+  it('reports a missing job and propagates a failed write', async () => {
+    findOne.mockResolvedValueOnce(null);
+    await expect(service.hideHistory(1)).rejects.toThrow('찾을 수 없습니다');
+    expect(update).not.toHaveBeenCalled();
+    findOne.mockResolvedValueOnce({
+      status: 'COMPLETED',
+      historyHiddenAt: null,
+    });
+    update.mockRejectedValueOnce(new Error('write failed'));
+    await expect(service.hideHistory(1)).rejects.toThrow('write failed');
+    expect(update).toHaveBeenCalledWith(QuestionImportJob, 1, {
+      historyHiddenAt: expect.any(Date),
+    });
+  });
+});

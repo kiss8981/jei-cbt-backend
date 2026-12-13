@@ -28,11 +28,14 @@ export class QuestionSessionRepository {
     });
   }
 
+  async findForNavigation(id: number, userId: number) {
+    return this.questionSessionRepository.createQueryBuilder('s').addSelect('s.checkpoint')
+      .where('s.id = :id AND s.userId = :userId', { id, userId }).getOne();
+  }
+
   async findLatestSessionByUserId(userId: number) {
-    return this.questionSessionRepository.findOne({
-      where: { userId },
-      order: { createdAt: 'DESC' },
-    });
+    return this.questionSessionRepository.createQueryBuilder('s').addSelect('s.checkpoint')
+      .where('s.userId = :userId', { userId }).orderBy('s.createdAt', 'DESC').addOrderBy('s.id', 'DESC').getOne();
   }
 
   async findAndCount(

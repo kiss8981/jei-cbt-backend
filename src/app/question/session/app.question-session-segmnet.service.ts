@@ -1,6 +1,7 @@
-import { HttpException, Injectable } from '@nestjs/common';
-import { InjectEntityManager, InjectRepository } from '@nestjs/typeorm';
-import { EntityManager, Repository } from 'typeorm';
+import { QuestionSession } from 'src/entities/question-session.entity';
+import { Injectable } from '@nestjs/common';
+import { InjectEntityManager } from '@nestjs/typeorm';
+import { EntityManager } from 'typeorm';
 import { QuestionSessionSegment } from 'src/entities/question-session-segment.entity';
 import { QuestionSessionRepository } from 'src/repositories/question-session.repository';
 import { ErrorCodes } from 'src/common/constants/error-code.enum';
@@ -13,47 +14,54 @@ import { Cron } from '@nestjs/schedule';
 @Injectable()
 export class AppQuestionSessionSegmentService {
   constructor(
+    @InjectEntityManager() private readonly manager: EntityManager,
     private readonly sessionRepository: QuestionSessionRepository,
     private readonly sessionSegmentRepository: QuestionSessionSegmentRepository,
   ) {}
 
-  async start(
+  private legacy<T>(
     userId: number,
     sessionId: number,
-  ): Promise<QuestionSessionSegment> {
-    const session = await this.sessionRepository.findOneById(sessionId);
-    if (!session || session.userId != userId) {
-      throw new CustomHttpException(ErrorCodes.QUESTION_SESSION_NOT_FOUND);
-    }
-
-    const openSegment =
-      await this.sessionSegmentRepository.findOpenSegmentBySessionId(sessionId);
-
-    if (openSegment) {
-      await this.sessionSegmentRepository.stop(sessionId);
-    }
-
-    return this.sessionSegmentRepository.start(sessionId);
+    action: (segments: QuestionSessionSegmentRepository) => Promise<T>,
+  ) {
+    return this.manager.transaction(async (tx) => {
+      const session = await tx
+        .createQueryBuilder(QuestionSession, 's')
+        .addSelect('s.checkpoint')
+        .where('s.id = :sessionId AND s.userId = :userId', {
+          sessionId,
+          userId,
+        })
+        .setLock('pessimistic_write')
+        .getOne();
+      if (!session)
+        throw new CustomHttpException(ErrorCodes.QUESTION_SESSION_NOT_FOUND);
+      if (session.checkpoint)
+        throw new CustomHttpException(ErrorCodes.QUESTION_SESSION_CONFLICT);
+      return action(
+        new QuestionSessionSegmentRepository(
+          tx.getRepository(QuestionSessionSegment),
+        ),
+      );
+    });
   }
 
-  async stop(
-    userId: number,
-    sessionId: number,
-  ): Promise<QuestionSessionSegment> {
-    const session = await this.sessionRepository.findOneById(sessionId);
-    if (!session || session.userId != userId) {
-      throw new CustomHttpException(ErrorCodes.QUESTION_SESSION_NOT_FOUND);
-    }
+  start(userId: number, sessionId: number) {
+    return this.legacy(userId, sessionId, async (segments) => {
+      await segments.stop(sessionId);
+      return segments.start(sessionId);
+    });
+  }
 
-    const stoppedSegment = await this.sessionSegmentRepository.stop(sessionId);
-
-    if (!stoppedSegment) {
-      throw new CustomHttpException(
-        ErrorCodes.QUESTION_SESSION_SEGMENT_NOT_FOUND,
-      );
-    }
-
-    return stoppedSegment;
+  stop(userId: number, sessionId: number) {
+    return this.legacy(userId, sessionId, async (segments) => {
+      const stopped = await segments.stop(sessionId);
+      if (!stopped)
+        throw new CustomHttpException(
+          ErrorCodes.QUESTION_SESSION_SEGMENT_NOT_FOUND,
+        );
+      return stopped;
+    });
   }
 
   async getElapsedMs(userId: number, sessionId: number) {
@@ -77,34 +85,27 @@ export class AppQuestionSessionSegmentService {
     );
   }
 
-  async pollSession(userId: number, sessionId: number) {
-    const session = await this.sessionRepository.findOneById(sessionId);
-    if (!session || session.userId != userId) {
-      throw new CustomHttpException(ErrorCodes.QUESTION_SESSION_NOT_FOUND);
-    }
-
-    let openSegment =
-      await this.sessionSegmentRepository.findOpenSegmentBySessionId(sessionId);
-
-    if (!openSegment) {
-      openSegment = await this.sessionSegmentRepository.start(sessionId);
-    }
-
-    await this.sessionSegmentRepository.updateLastPingAt(
-      openSegment.id,
-      new Date(),
-    );
-
-    return true;
+  pollSession(userId: number, sessionId: number) {
+    return this.legacy(userId, sessionId, async (segments) => {
+      const open =
+        (await segments.findOpenSegmentBySessionId(sessionId)) ??
+        (await segments.start(sessionId));
+      await segments.updateLastPingAt(open.id, new Date());
+      return true;
+    });
   }
 
   @Cron('*/5 * * * * *')
   async closeStaleSessions() {
-    const staleSegments =
-      await this.sessionSegmentRepository.getStoppedPingSegments();
-
-    for (const segment of staleSegments) {
-      await this.sessionSegmentRepository.stop(segment.sessionId);
-    }
+    // Only close the row that is still open and stale at update time.
+    // Legacy intervals were written with the application's local clock.
+    await this.manager.query(
+      `UPDATE question_session_segment seg
+       JOIN question_session s ON s.id = seg.sessionId
+       SET seg.endedAt = IF(s.checkpoint IS NULL, ?, NOW(3))
+       WHERE seg.endedAt IS NULL AND COALESCE(seg.lastPingAt, seg.startedAt)
+         < IF(s.checkpoint IS NULL, ?, NOW(3) - INTERVAL 10 SECOND)`,
+      [new Date(), new Date(Date.now() - 10000)],
+    );
   }
 }

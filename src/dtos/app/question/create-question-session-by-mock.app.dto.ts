@@ -1,10 +1,14 @@
-import { IsArray, IsEnum, IsNumber, ValidateIf } from 'class-validator';
+import { IsArray, IsBoolean, IsEnum, IsNumber, IsOptional, ValidateIf } from 'class-validator';
 
 export enum QuestionSessionByMockTypeEnum {
   UNIT = 'UNIT',
 }
 
 export class CreateQuestionSessionByMockAppDto {
+  @IsOptional()
+  @IsBoolean()
+  timedStart?: boolean;
+
   @IsEnum(QuestionSessionByMockTypeEnum)
   type: QuestionSessionByMockTypeEnum;
 

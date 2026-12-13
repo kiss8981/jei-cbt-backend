@@ -13,6 +13,9 @@ import {
 @Index('ix_question_import_job_3', ['fileSha256'])
 @Index('ix_question_import_job_4', ['expiresAt'])
 export class QuestionImportJob extends BaseEntity {
+  @Column('datetime', { precision: 6, nullable: true })
+  historyHiddenAt: Date | null;
+
   @Column('bigint')
   adminId: number;
 

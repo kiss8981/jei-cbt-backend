@@ -112,6 +112,11 @@ export class AdminQuestionImportController {
     return this.jobs.delete(id);
   }
 
+  @Delete(':id/history')
+  hideHistory(@Param('id', ParseIntPipe) id: number) {
+    return this.jobs.hideHistory(id);
+  }
+
   @Get(':id/summary')
   summary(@Param('id', ParseIntPipe) id: number) {
     return this.commits.summary(id);
