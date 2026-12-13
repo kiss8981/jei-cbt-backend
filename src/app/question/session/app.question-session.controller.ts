@@ -2,6 +2,8 @@ import {
   Body,
   Controller,
   Get,
+  Header,
+  Headers,
   Param,
   Post,
   Query,
@@ -65,8 +67,8 @@ export class AppQuestionSessionController {
   }
 
   @Get('latest')
-  async getLatestSession(@User() user: UserPayload) {
-    return this.appQuestionSessionService.getLatestSession(user.sub);
+  async getLatestSession(@User() user: UserPayload, @Query('legacyResume') legacyResume?: string) {
+    return this.appQuestionSessionService.getLatestSession(user.sub, legacyResume === 'true');
   }
 
   @Get(':sessionId')
@@ -75,6 +77,15 @@ export class AppQuestionSessionController {
     @User() user: UserPayload,
   ) {
     return this.appQuestionSessionService.getSessionById(user.sub, sessionId);
+  }
+
+  @Get(':sessionId/answer-sheet')
+  @Header('Cache-Control', 'private, no-store')
+  async getAnswerSheet(
+    @Param('sessionId') sessionId: number,
+    @User() user: UserPayload,
+  ) {
+    return this.appQuestionSessionService.getAnswerSheet(user.sub, sessionId);
   }
 
   @Get(':sessionId/next')
@@ -120,12 +131,14 @@ export class AppQuestionSessionController {
     @Param('questionMapId') questionMapId: number,
     @User() user: UserPayload,
     @Body() answerDto: any,
+    @Headers("x-session-revision") revision?: string,
   ) {
     return this.appQuestionSessionSubmissionService.submitAnswer(
       user.sub,
       sessionId,
       questionMapId,
       answerDto,
+      revision,
     );
   }
 

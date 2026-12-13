@@ -37,6 +37,9 @@ export class QuestionSessionMap extends BaseEntity {
   @Column({ type: 'json', nullable: true, comment: '사용자 답안' })
   userAnswer: SubmissionAnswerRequestAppDto;
 
+  @Column({ type: 'json', nullable: true, select: false })
+  draftAnswer: Partial<SubmissionAnswerRequestAppDto> | null;
+
   @Column({
     type: 'datetime',
     nullable: true,

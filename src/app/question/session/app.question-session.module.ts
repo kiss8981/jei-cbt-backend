@@ -21,6 +21,8 @@ import { AppQuestionModule } from '../app.question.module';
 import { AppQuestionWrongModule } from '../wrong/app.question-wrong.module';
 import { Exam } from 'src/entities/exam.entity';
 import { ExamRepository } from 'src/repositories/exam.repository';
+import { AppPausedSessionsController, AppQuestionCheckpointController } from './checkpoint/app.question-checkpoint.controller';
+import { AppQuestionCheckpointService } from './checkpoint/app.question-checkpoint.service';
 
 @Module({
   imports: [
@@ -37,8 +39,9 @@ import { ExamRepository } from 'src/repositories/exam.repository';
       Exam,
     ]),
   ],
-  controllers: [AppQuestionSessionController],
+  controllers: [AppQuestionSessionController, AppQuestionCheckpointController, AppPausedSessionsController],
   providers: [
+    AppQuestionCheckpointService,
     AppQuestionSessionService,
     AppQuestionSessionSubmissionService,
     AppQuestionSessionSegmentService,

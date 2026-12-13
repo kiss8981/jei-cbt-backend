@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { Injectable } from '@nestjs/common';
 import { plainToInstance } from 'class-transformer';
 import { ErrorCodes } from 'src/common/constants/error-code.enum';
@@ -27,8 +28,8 @@ export class AppQuestionService {
     private readonly photoMapRepository: PhotoMapRepository,
   ) {}
 
-  async getQuestionById(questionId: number) {
-    return this.questionResponseMapper(questionId);
+  async getQuestionById(questionId: number, sessionMapId?: number) {
+    return this.questionResponseMapper(questionId, sessionMapId);
   }
 
   async resultMedia(question: Question) {
@@ -69,7 +70,7 @@ export class AppQuestionService {
     };
   }
 
-  private async questionResponseMapper(questionId: number) {
+  private async questionResponseMapper(questionId: number, sessionMapId?: number) {
     const question = await this.questionRepository.findById(questionId);
     if (!question) throw new CustomHttpException(ErrorCodes.QUESTION_NOT_FOUND);
     const answers = await this.answerRepository.findByQuestionId(question.id);
@@ -117,7 +118,13 @@ export class AppQuestionService {
           { excludeExtraneousValues: true },
         );
       }
-      case QuestionType.MATCHING:
+      case QuestionType.MATCHING: {
+        const right = answers.filter(answer => answer.pairingAnswerId).map(answer => ({
+          answer,
+          order: sessionMapId == null ? Math.random().toString() :
+            createHash('sha256').update(String(sessionMapId) + '/' + String(answer.id)).digest('hex'),
+        }));
+        right.sort((a, b) => a.order.localeCompare(b.order));
         return plainToInstance(
           GetMatchingQuestionAppDto,
           {
@@ -131,16 +138,14 @@ export class AppQuestionService {
                 id: answer.id,
                 option: answer.content,
               })),
-            rightItems: answers
-              .filter((answer) => answer.pairingAnswerId)
-              .sort(() => Math.random() - 0.5)
-              .map((answer) => ({
+            rightItems: right.map(({ answer }) => ({
                 id: answer.id,
                 option: answer.content,
               })),
           },
           { excludeExtraneousValues: true },
         );
+      }
       case QuestionType.SHORT_ANSWER:
         return plainToInstance(
           GetShortAnswerQuestionAppDto,
